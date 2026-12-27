@@ -1,6 +1,6 @@
 // Drives the real window key by key, in temporary folders. Your notes and settings are not touched.
 // The parts run side by side on invisible desktops, except for two seconds at the start. In this folder (PowerShell):
-//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /main:Tests /out:"$env:TEMP\AsideTests.exe" Aside.cs Tests.cs; & "$env:TEMP\AsideTests.exe"
+//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /main:Tests /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:"$env:TEMP\AsideTests.exe" Aside.cs Tests.cs; & "$env:TEMP\AsideTests.exe"
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -19,6 +19,11 @@ static class Tests
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+    delegate bool EachWindow(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread, EachWindow f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint how);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern IntPtr GetFocus();
     [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
@@ -73,7 +78,7 @@ static class Tests
     // two seconds, because it switches between programs and takes a screenshot.
     static int All()
     {
-        string[] parts = { "notes", "look", "windows", "meetings", "disk", "screen" }; List<Process> run = new List<Process>(); int bad = 0;
+        string[] parts = { "notes", "look", "windows", "meetings", "disk", "settings", "screen" }; List<Process> run = new List<Process>(); int bad = 0;
         string logs = Path.Combine(Path.GetTempPath(), "aside-log-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(logs);
         foreach (string p in parts)
         {
@@ -104,7 +109,7 @@ static class Tests
         if (!((string)typeof(Aside).GetProperty("DraftFile", F).GetValue(null, null)).StartsWith(root)) { Console.WriteLine("not isolated"); Environment.Exit(3); }
         Settings.Set("folder", notes);
         try { typeof(Tests).GetMethod("Part_" + args[0], F).Invoke(null, new object[] { root }); }
-        catch (TargetInvocationException x) { Console.WriteLine("FAIL  " + x.InnerException); failed++; }
+        catch (TargetInvocationException x) { Console.WriteLine("FAIL  " + x.InnerException); failed++; if (a != null) Console.WriteLine("      path=" + Get("path") + " message=" + Get("message") + " body=" + Body.Length + " files: " + string.Join(" | ", Array.ConvertAll(Directory.GetFiles(notes), delegate(string f) { return Path.GetFileName(f) + " " + new FileInfo(f).Length + " " + File.GetLastWriteTime(f).ToString("HH:mm:ss.fff"); }))); }
         if (a != null) { End(); a = null; }
         Directory.Delete(root, true);
         Console.WriteLine((count - failed) + " of " + count + " passed"); Environment.Exit(failed);
@@ -151,7 +156,7 @@ static class Tests
     {
         New(); Keys_("plain{ENTER}! call Dana{ENTER}? which budget{ENTER}");
         string b = Hist.Text; int todo = b.IndexOf("- [ ]"), ask = b.IndexOf("- (?)");
-        Is("colours work", Get("paintError") == null && At(todo + 2) == Look.Safe && At(ask + 2) == Look.Warn && At(b.IndexOf("- ")) == Look.Soft && At(b.IndexOf("call")) == Look.Ink);
+        Is("colours work", Get("paintError") == null && At(todo + 2) == Look.Accent && At(ask + 2) == Look.Warn && At(b.IndexOf("- ")) == Look.Soft && At(b.IndexOf("call")) == Look.Ink);
         Is("colours leave the file alone", Now == Body && !(bool)Do("NotesKey", Keys.A));
         Hist.Select(b.IndexOf("plain") + 5, 0); Hist.Focus(); Keys_("ly"); Is("typing in the notes keeps the cursor", Hist.SelectionStart == b.IndexOf("plain") + 7 && Hist.SelectionLength == 0);
         Is("colours stay right while typing", At(Hist.Text.IndexOf("plainly")) == Look.Ink && At(Hist.Text.IndexOf("plainly") + 6) == Look.Ink && At(Hist.Text.IndexOf("plainly") - 3) == Look.Soft);
@@ -162,15 +167,76 @@ static class Tests
         Input.Focus(); bool reached = false; List<IconButton> all = (List<IconButton>)Get("buttons");
         for (int i = 0; i < 8; i++) { Keys_("{TAB}"); reached |= a.ActiveControl == all[0]; }
         Is("Tab reaches the buttons", reached); foreach (IconButton x in all) if (x.AccessibleName == "" || x.Tip == "") reached = false; Is("every button has a name", reached);
-        int files = Files; string left = Input.Text; Input.Text = "keep me"; all[4].Focus(); Keys_("{ENTER}"); Pump(100);
+        int files = Files; string left = Input.Text; Input.Text = "keep me"; all[5].Focus(); Keys_("{ENTER}"); Pump(100);
         Is("Enter on a button presses it and saves nothing", !Hist.Visible && Input.Text == "keep me" && Files == files && Input.Focused);
-        all[4].Focus(); Pump(700); Form tip = (Form)Get("tip"); uint aff;
+        all[5].Focus(); Pump(700); Form tip = (Form)Get("tip"); uint aff;
         Is("button names pop up, hidden from captures", tip.Visible && tip.Text == "Show notes (Ctrl+M)" && GetWindowDisplayAffinity(tip.Handle, out aff) && aff == 0x11);
         Input.Focus(); Pump(50); Is("and go away without taking the keyboard", !tip.Visible && Input.Focused);
         StringBuilder big = new StringBuilder("# Big\r\n\r\n"); for (int i = 0; i < 600; i++) big.Append("- 10:00 a line of notes number ").Append(i).Append("\r\n");
         File.WriteAllText(f, big.ToString()); Stopwatch w = Stopwatch.StartNew(); Do("Reload"); long open = w.ElapsedMilliseconds; w.Restart(); Do("Reload"); long same = w.ElapsedMilliseconds;
         Keys_("next{ENTER}"); w.Restart(); Hist.Focus(); Hist.Select(3000, 0); for (int i = 0; i < 10; i++) Do("Paint_", 3000, 3000); long key = w.ElapsedMilliseconds / 10;
         Is("600 notes: open " + open + " ms, reload " + same + " ms, each key " + key + " ms", open < 1500 && same < 100 && key < 25);
+    }
+
+    static Command Cmd(string id) { foreach (Command c in (List<Command>)Get("commands")) if (c.Id == id) return c; return null; }
+    static string Give(string id, Keys k) { return (string)Do("Assign", Cmd(id), k); }
+    static void Part_settings(string root)
+    {
+        // ---- Word files
+        string text = "# R&D <plan>\r\n2026-01-02, 09:00\r\n\r\n- 09:05 plain  two spaces\ttab\r\n  second\r\n\u0020\u0020\r\n  ![](a%20b.png)\r\n- [ ] 09:06 call\r\n- [x] 09:07 done\r\n- (?) 09:08 why \ud83d\ude00\r\n- 09:09 \u0633\u0644\u0627\u0645 \u062f\u0646\u06cc\u0627\r\n\r\nfree text\r\n## Part\r\n- no time\r\n";
+        string back = Docx.Text(new MemoryStream(Docx.Make(text))); Is("a Word file gives back exactly the same notes", back == text); if (back != text) Console.WriteLine(back);
+        Settings.Set("format", "docx"); New(); Keys_("first{ENTER}! task{ENTER}"); string word = (string)Get("path");
+        Is("new meetings can be Word files", word.EndsWith(".docx") && Notes.Read(word) == Body && Body.Contains("- [ ] ") && Docx.Ours(word));
+        Hist.Focus(); Hist.Select(Hist.TextLength, 0); Keys_("- typed{ENTER}- more"); Pump(1300);
+        Is("editing the notes saves the Word file, with no false conflict", Notes.Read(word) == Body + "\r\n" && Directory.GetFiles(notes, "*other version*").Length == 0);
+        Input.Focus(); using (System.IO.Compression.ZipArchive z = System.IO.Compression.ZipFile.Open(word, System.IO.Compression.ZipArchiveMode.Update)) { z.GetEntry("docProps/app.xml").Delete(); using (StreamWriter w = new StreamWriter(z.CreateEntry("docProps/app.xml").Open())) w.Write("<P><Application>Microsoft Office Word</Application></P>"); }
+        Keys_("after Word{ENTER}"); Is("a file edited in Word is copied before Aside changes it", Directory.GetFiles(notes, "*other version*.docx").Length == 1 && Notes.Read(word).Contains("after Word") && Docx.Ours(word));
+        Settings.Set("format", "txt"); Keys_("# Plain{ENTER}x{ENTER}"); string txt = (string)Get("path");
+        Is("and plain text", txt.EndsWith("Plain.txt") && File.ReadAllText(txt).StartsWith("Plain\r\n")); Settings.Set("format", "md"); Keys_("# Mark{ENTER}");
+        Is("the list shows every kind, without the copies", Notes.All(notes).Length == 3 && ((string)Get("path")).EndsWith("Mark.md"));
+
+        // ---- shortcuts
+        Is("typing and editing keys are refused", Give("key-new", Keys.K) != null && Give("key-new", Keys.Shift | Keys.K) != null && Give("key-new", Keys.Control | Keys.C) != null && Give("key-new", Keys.Enter) != null && Give("key-new", Keys.Escape) != null && Give("key-new", Keys.Shift | Keys.Enter) != null && Give("shortcut", Keys.Control | Keys.C) != null && Give("shortcut", Keys.Control | Keys.K) != null);
+        Is("a used one is refused by name", Give("key-new", Keys.Control | Keys.O).Contains("Previous meetings") && Cmd("key-new").Key == (Keys.Control | Keys.N));
+        Is("a free one is accepted", Give("key-new", Keys.Control | Keys.K) == null); Keys_("^n"); bool old = Input.Text == ""; Keys_("^k"); Is("the new one works, the old one does not", old && Input.Text == "# "); Input.Clear();
+        Is("button names follow", ((List<IconButton>)Get("buttons"))[0].Tip == "New meeting (Ctrl+K)");
+        Is("Enter can be freed for new lines", Give("key-picture", Keys.Control | Keys.Shift | Keys.Enter) == null && Give("key-save", Keys.Control | Keys.Enter) == null); int files = Files;
+        Keys_("a{ENTER}b"); bool line = Input.Text == "a\r\nb"; Keys_("^{ENTER}"); Is("and then Ctrl+Enter saves", line && Input.Text == "" && Now.Contains(" a\r\n  b") && ((InputBox)Input).Hint.EndsWith("Ctrl+Enter"));
+        End(); New(); Is("the notes are back after a restart", Now == Body && Body.Contains("  b")); Is("they are remembered", Cmd("key-new").Key == (Keys.Control | Keys.K) && Cmd("key-save").Key == (Keys.Control | Keys.Enter));
+
+        // ---- the window
+        Keys_("^,"); Pump(300); Form win = (Form)Get("settings"); uint aff; Is("Ctrl+, opens Settings, hidden from captures", win != null && win.Visible && GetWindowDisplayAffinity(win.Handle, out aff) && aff == 0x11);
+        ((List<Choice>)typeof(SettingsWindow).GetField("tabs", F).GetValue(win))[3].Checked = true; Pump(50);
+        Dictionary<Command, TextButton> boxes = (Dictionary<Command, TextButton>)typeof(SettingsWindow).GetField("boxes", F).GetValue(win); TextButton box = boxes[Cmd("key-notes")]; Line note = (Line)typeof(SettingsWindow).GetField("note", F).GetValue(win);
+        box.Focus(); Keys_("{ENTER}"); bool asked = box.Listening; Keys_("^o"); bool no = box.Listening && note.Text.Contains("Previous meetings"); Keys_("^j"); Is("a shortcut is changed by pressing it", asked && no && !box.Listening && box.Text == "Ctrl+J" && Cmd("key-notes").Key == (Keys.Control | Keys.J));
+        foreach (string ask in new string[] { "Browse", "PickColour" })
+        {
+            int shown = 0, bare = 0; System.Windows.Forms.Timer look = new System.Windows.Forms.Timer(); look.Interval = 1200;
+            look.Tick += delegate
+            {
+                look.Stop(); IntPtr dialog = IntPtr.Zero;
+                EnumThreadWindows(GetCurrentThreadId(), delegate(IntPtr h, IntPtr l) { uint x; if (IsWindowVisible(h)) { shown++; if (!GetWindowDisplayAffinity(h, out x) || x != 0x11) bare++; if (h != a.Handle && h != win.Handle && GetWindow(h, 4) == win.Handle) dialog = h; } return true; }, IntPtr.Zero);
+                PostMessage(dialog, 0x111, (IntPtr)2, IntPtr.Zero);
+            };
+            look.Start(); typeof(SettingsWindow).GetMethod(ask, F).Invoke(win, null); Is(ask + ": Windows' own dialog is hidden from captures too (" + shown + " windows)", shown >= 3 && bare == 0);
+        }
+        box.Focus(); Keys_("{ENTER}"); Keys_("{ESC}"); Is("Esc keeps the old one", !box.Listening && box.Text == "Ctrl+J" && win.Visible); Keys_("{ESC}"); Pump(50); Is("Esc again closes Settings", Get("settings") == null);
+        Do("AssignAll"); Is("reset brings all back", Cmd("key-new").Key == (Keys.Control | Keys.N) && Cmd("key-save").Key == Keys.Enter && Settings.Get("key-notes", "") == "Ctrl+M");
+
+        // ---- look
+        foreach (string mode in new string[] { "light", "dark" })
+        {
+            double worst = 99; foreach (string c in new string[] { Look.Teal, "#5B9DFF", "#FB7185", "#F59E42", "#5CC26A", "#000000", "#FFFFFF", "#FFFF00", "#0000FF" })
+            { Look.Set(mode, c); foreach (Color x in new Color[] { Look.Ink, Look.Soft, Look.Safe, Look.Warn, Look.Bad, Look.Accent }) worst = Math.Min(worst, Math.Min(Look.Contrast(x, Look.Ground), Look.Contrast(x, Look.Field))); }
+            Is(mode + ": all text at least 4.5:1, in any color (" + worst.ToString("0.0") + ")", worst >= 4.5);
+        }
+        Rectangle was = a.Bounds; Settings.Set("theme", "light"); Do("Restyle"); Is("light mode reaches the whole window", a.BackColor == Look.Ground && Hist.BackColor == Look.Ground && Input.BackColor == Look.Field && !Look.Dark && a.Bounds == was && At(Hist.Text.Length - 3) == Look.Ink);
+        Settings.Set("size", "large"); Do("Restyle"); Is("larger text", Input.Font.Size == 13f && Hist.Font.Size == 13f && a.Bottom == was.Bottom);
+
+        // ---- folder, pause
+        string other = Path.Combine(root, "elsewhere"), first = (string)Get("path"); Input.Focus(); Keys_("draft"); Is("a bad folder is refused", Do("Folder", Path.Combine(first, "sub")) != null && Settings.Get("folder", "") == notes && (string)Get("path") == first);
+        Is("another folder", Do("Folder", other) == null && Get("path") == null && Body == "" && Input.Text == "draft"); Keys_("{ENTER}"); Is("new notes go there, old ones stay", ((string)Get("path")).StartsWith(other) && File.Exists(first));
+        string here = (string)Get("path"); File.SetLastWriteTime(here, DateTime.Now.AddDays(-2)); Notes.GapMinutes = 0; Keys_("days later{ENTER}"); Is("no pause limit: stays in the same meeting", (string)Get("path") == here); Notes.GapMinutes = 90;
     }
 
     static void Part_windows(string root)
@@ -245,7 +311,7 @@ static class Tests
 
     static void Part_screen(string root)
     {
-        New(); Keys_("half a thought"); Rectangle home = a.Bounds;
+        Settings.Set("shortcut", "Ctrl+Alt+Shift+F11"); New(); Is("the real shortcut is ours", (string)Get("keyName") == "Ctrl+Alt+Shift+F11"); Keys_("half a thought"); Rectangle home = a.Bounds;
         // ---- other windows
         ProcessStartInfo si = new ProcessStartInfo(Application.ExecutablePath, "other"); si.UseShellExecute = false;
         using (Process other = Process.Start(si))
@@ -254,15 +320,17 @@ static class Tests
             IntPtr w = other.MainWindowHandle; SetForegroundWindow(w); Pump(300);
             bool away = GetForegroundWindow() == w;
             Is("switched to another app, Aside stays visible in place", away && a.Visible && a.Bounds == home);
-            Do("Step"); Pump(200); Is("shortcut returns to the text", a.ContainsFocus && a.Visible && Input.Text == "half a thought");
-            Do("Step"); Pump(200); Is("shortcut again hides, keyboard goes to the other app", !a.Visible && GetForegroundWindow() == w);
-            Do("Step"); Pump(200); other.Kill();
+            SendKeys.SendWait("^%+{F11}"); Pump(250); Is("shortcut returns to the text", a.ContainsFocus && a.Visible && Input.Text == "half a thought");
+            SendKeys.SendWait("^%+{F11}"); Pump(250); Is("shortcut again hides, keyboard goes to the other app", !a.Visible && GetForegroundWindow() == w);
+            SendKeys.SendWait("^%+{F11}"); Pump(250); other.Kill();
             Look.SetWindowDisplayAffinity(a.Handle, 0); Pump(300);
         Is("and the check does notice a window that shows", (bool)Do("Seen"));
         Look.SetWindowDisplayAffinity(a.Handle, 0x11); Pump(300); Is("hidden again", !(bool)Do("Seen"));
+        Settings.Set("theme", "light"); Do("Restyle"); Pump(300); bool quiet = !(bool)Do("Seen"); Look.SetWindowDisplayAffinity(a.Handle, 0); Pump(300);
+        Is("the check works in light mode too", quiet && (bool)Do("Seen")); Look.SetWindowDisplayAffinity(a.Handle, 0x11);
     }
         Pump(100); a.Check(true); Is("the check changes nothing on screen", Hist.Visible && Input.Visible && a.BackColor == Look.Ground); Pump(700);
-        using (Bitmap p = new Bitmap(a.Width, a.Height)) { a.DrawToBitmap(p, new Rectangle(Point.Empty, a.Size)); Rectangle f = (Rectangle)Get("field"); Is("the box shows a focus line", p.GetPixel(f.X + f.Width / 2, f.Bottom - 2) == Look.Safe); }
+        using (Bitmap p = new Bitmap(a.Width, a.Height)) { a.DrawToBitmap(p, new Rectangle(Point.Empty, a.Size)); Rectangle f = (Rectangle)Get("field"); Is("the box shows a focus line", p.GetPixel(f.X + f.Width / 2, f.Bottom - 2) == Look.Accent); }
         Is("a real screenshot does not show the window", (int)Get("checkedState") == 1 && Hist.Visible && Input.Visible);
     }
 }
