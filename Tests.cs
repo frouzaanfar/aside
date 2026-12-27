@@ -34,7 +34,9 @@ static class Tests
     static void Set(string n, object v) { typeof(Aside).GetField(n, F).SetValue(a, v); }
     static object Do(string n, params object[] p) { return typeof(Aside).GetMethod(n, F).Invoke(a, p); }
     static TextBox Input { get { return (TextBox)Get("input"); } }
-    static TextBox Hist { get { return (TextBox)Get("hist"); } }
+    static RichTextBox Hist { get { return (RichTextBox)Get("hist"); } }
+    static string Body { get { return (string)typeof(Aside).GetProperty("Body", F).GetValue(a, null); } }
+    static Color At(int i) { Hist.Select(i, 1); return Hist.SelectionColor; }
     static string Now { get { return File.ReadAllText((string)Get("path")); } }
     static int Files { get { return Directory.Exists(notes) ? Directory.GetFiles(notes, "*.md").Length : 0; } }
 
@@ -61,10 +63,9 @@ static class Tests
     static void Is(string what, bool ok)
     {
         count++; if (!ok) failed++; Console.WriteLine((ok ? "ok    " : "FAIL  ") + what);
-        if (!ok && a != null) Console.WriteLine("      visible=" + a.Visible + " focused=" + a.ContainsFocus + " bounds=" + a.Bounds + " files=" + Files + " box='" + Input.Text + "' message='" + Get("message") + "' notes='" + (Hist.TextLength > 300 ? Hist.Text.Substring(Hist.TextLength - 300) : Hist.Text) + "'");
+        if (!ok && a != null) Console.WriteLine("      visible=" + a.Visible + " focused=" + a.ContainsFocus + " bounds=" + a.Bounds + " files=" + Files + " box='" + Input.Text + "' message='" + Get("message") + "' notes='" + (Body.Length > 300 ? Body.Substring(Hist.TextLength - 300) : Body) + "'");
     }
     static void Quit(int code) { if (a != null) ((NotifyIcon)Get("tray")).Visible = false; Environment.Exit(code); }
-    static void Link(string t) { foreach (Label l in (List<Label>)Get("links")) if (l.Text == t) typeof(Control).GetMethod("OnClick", F).Invoke(l, new object[] { EventArgs.Empty }); Pump(50); }
     static void New() { a = new Aside(); IntPtr h = a.Handle; Do("Open"); Pump(200); }
     static void End() { ((NotifyIcon)Get("tray")).Visible = false; ((System.Windows.Forms.Timer)Get("autosave")).Stop(); Do("UnregisterHotKey", a.Handle, 1); a.Dispose(); }
 
@@ -72,7 +73,7 @@ static class Tests
     // two seconds, because it switches between programs and takes a screenshot.
     static int All()
     {
-        string[] parts = { "notes", "windows", "meetings", "disk", "screen" }; List<Process> run = new List<Process>(); int bad = 0;
+        string[] parts = { "notes", "look", "windows", "meetings", "disk", "screen" }; List<Process> run = new List<Process>(); int bad = 0;
         string logs = Path.Combine(Path.GetTempPath(), "aside-log-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(logs);
         foreach (string p in parts)
         {
@@ -133,7 +134,7 @@ static class Tests
             Keys_("{ENTER}"); still &= a.Visible && a.Bounds == home && Input.Bounds == box && Input.Focused && Input.Text == "";
         }
         Is("25 notes: window, box and focus never moved", still);
-        Is("all 25 are in one file, in order", Files == 1 && Now.Contains("point 0 some words\r\n  more\r\n  and more\r\n  and a fourth line") && Now.IndexOf("point 23 ") < Now.IndexOf("point 24 ") && Now == Hist.Text);
+        Is("all 25 are in one file, in order", Files == 1 && Now.Contains("point 0 some words\r\n  more\r\n  and more\r\n  and a fourth line") && Now.IndexOf("point 23 ") < Now.IndexOf("point 24 ") && Now == Body);
         Keys_("one{ENTER}two{ENTER}three{ENTER}"); Is("fast typing across Enter loses nothing", Now.Contains(" one\r\n") && Now.Contains(" two\r\n") && Now.Contains(" three\r\n"));
         Keys_("! call Dana{ENTER}? which budget{ENTER}"); Is("to-do and question marks", Now.Contains("- [ ] ") && Now.Contains("- (?) "));
 
@@ -144,6 +145,32 @@ static class Tests
         Keys_("{ENTER}"); Is("Enter keeps the small window open", a.Visible && a.Bounds == home && Input.Focused && Now.Contains(" draft\r\n  b\r\n  c\r\n  d"));
         Keys_("^m"); Is("notes back, box stays in place", a.Bottom == bottom && a.Top + Input.Top == boxAt && Hist.Visible);
 
+    }
+
+    static void Part_look(string root)
+    {
+        New(); Keys_("plain{ENTER}! call Dana{ENTER}? which budget{ENTER}");
+        string b = Hist.Text; int todo = b.IndexOf("- [ ]"), ask = b.IndexOf("- (?)");
+        Is("colours work", Get("paintError") == null && At(todo + 2) == Look.Safe && At(ask + 2) == Look.Warn && At(b.IndexOf("- ")) == Look.Soft && At(b.IndexOf("call")) == Look.Ink);
+        Is("colours leave the file alone", Now == Body && !(bool)Do("NotesKey", Keys.A));
+        Hist.Select(b.IndexOf("plain") + 5, 0); Hist.Focus(); Keys_("ly"); Is("typing in the notes keeps the cursor", Hist.SelectionStart == b.IndexOf("plain") + 7 && Hist.SelectionLength == 0);
+        Is("colours stay right while typing", At(Hist.Text.IndexOf("plainly")) == Look.Ink && At(Hist.Text.IndexOf("plainly") + 6) == Look.Ink && At(Hist.Text.IndexOf("plainly") - 3) == Look.Soft);
+        Keys_("^z"); Is("Ctrl+Z takes back typing, not colours", !Hist.Text.Contains("plainly")); Keys_("^e"); Is("no formatting shortcuts", Hist.SelectionAlignment == HorizontalAlignment.Left);
+        Pump(1200); string f = (string)Get("path"); File.WriteAllText(f, "# Odd\r\n\r\n- 09:00 tab\tsoft\vbreak nbsp\u00a0 emoji \ud83d\ude00 \u0633\u0644\u0627\u0645\r\n"); Do("Reload"); string before = File.ReadAllText(f);
+        Hist.Select(Hist.TextLength, 0); Hist.Focus(); Keys_("- more"); Pump(1300);
+        Is("unusual characters survive an edit, with no false conflict", Now == before.Replace("\v", "\r\n") + "- more" && Directory.GetFiles(notes, "*other version*").Length == 0);
+        Input.Focus(); bool reached = false; List<IconButton> all = (List<IconButton>)Get("buttons");
+        for (int i = 0; i < 8; i++) { Keys_("{TAB}"); reached |= a.ActiveControl == all[0]; }
+        Is("Tab reaches the buttons", reached); foreach (IconButton x in all) if (x.AccessibleName == "" || x.Tip == "") reached = false; Is("every button has a name", reached);
+        int files = Files; string left = Input.Text; Input.Text = "keep me"; all[4].Focus(); Keys_("{ENTER}"); Pump(100);
+        Is("Enter on a button presses it and saves nothing", !Hist.Visible && Input.Text == "keep me" && Files == files && Input.Focused);
+        all[4].Focus(); Pump(700); Form tip = (Form)Get("tip"); uint aff;
+        Is("button names pop up, hidden from captures", tip.Visible && tip.Text == "Show notes (Ctrl+M)" && GetWindowDisplayAffinity(tip.Handle, out aff) && aff == 0x11);
+        Input.Focus(); Pump(50); Is("and go away without taking the keyboard", !tip.Visible && Input.Focused);
+        StringBuilder big = new StringBuilder("# Big\r\n\r\n"); for (int i = 0; i < 600; i++) big.Append("- 10:00 a line of notes number ").Append(i).Append("\r\n");
+        File.WriteAllText(f, big.ToString()); Stopwatch w = Stopwatch.StartNew(); Do("Reload"); long open = w.ElapsedMilliseconds; w.Restart(); Do("Reload"); long same = w.ElapsedMilliseconds;
+        Keys_("next{ENTER}"); w.Restart(); Hist.Focus(); Hist.Select(3000, 0); for (int i = 0; i < 10; i++) Do("Paint_", 3000, 3000); long key = w.ElapsedMilliseconds / 10;
+        Is("600 notes: open " + open + " ms, reload " + same + " ms, each key " + key + " ms", open < 1500 && same < 100 && key < 25);
     }
 
     static void Part_windows(string root)
@@ -166,7 +193,8 @@ static class Tests
         Hist.Focus(); Hist.Select(Hist.TextLength, 0); Keys_("typed in the notes"); Pump(1200);
         Is("edits in the notes are on disk without leaving", Now.EndsWith("typed in the notes"));
         End(); New();
-        Is("after a restart: draft, notes, size and place are back", Input.Text == "half a thought" && Hist.Text.EndsWith("typed in the notes") && a.Bounds == home);
+        Is("after a restart: draft, notes, size and place are back", Input.Text == "half a thought" && Body.EndsWith("typed in the notes") && a.Bounds == home);
+        Keys_("!"); Is("typing after a restart adds to the draft", Input.Text == "half a thought!");
 
     }
 
@@ -178,10 +206,10 @@ static class Tests
         Keys_("Budget: Q1/Q2{ENTER}"); string second = (string)Get("path");
         Is("new meeting with a title", second != first && second.EndsWith("Budget Q1 Q2.md") && Now.StartsWith("# Budget: Q1/Q2") && a.Visible);
         Keys_("^o"); Pump(250); ContextMenuStrip past = (ContextMenuStrip)Get("past"); uint aff;
-        Is("previous meetings lists both", past.Visible && past.Items.Count == 2);
+        Is("previous meetings lists both, by title and date", past.Visible && past.Items.Count == 2 && (past.Items[0].Text == "Budget Q1 Q2" || past.Items[1].Text == "Budget Q1 Q2") && ((ToolStripMenuItem)past.Items[0]).ShortcutKeyDisplayString.StartsWith(DateTime.Now.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)));
         Is("that list is hidden from captures too", GetWindowDisplayAffinity(past.Handle, out aff) && aff == 0x11);
-        foreach (ToolStripItem i in past.Items) if (i.Text == Path.GetFileNameWithoutExtension(first)) { past.Close(); i.PerformClick(); break; }
-        Pump(150); Is("opened the earlier one", (string)Get("path") == first && Hist.Text.Contains(" point 0\r\n"));
+        foreach (ToolStripItem i in past.Items) if ((string)i.Tag == first) { past.Close(); i.PerformClick(); break; }
+        Pump(150); Is("opened the earlier one", (string)Get("path") == first && Body.Contains(" point 0\r\n"));
         File.SetLastWriteTime(first, DateTime.Now.AddDays(-3)); Keys_("late addition{ENTER}"); Is("a note goes into the meeting on screen", File.ReadAllText(first).Contains("late addition"));
         File.SetLastWriteTime(first, DateTime.Now.AddDays(-3)); Keys_("{ESC}"); Do("Open"); Pump(150); Is("reopening goes back to the recent meeting", (string)Get("path") == second);
         File.SetLastWriteTime(second, DateTime.Now.AddHours(-3)); Keys_("next day{ENTER}"); Is("a long gap starts a new file, with the window left open", Files == 3 && Now.Contains("next day"));
@@ -199,14 +227,14 @@ static class Tests
         using (FileStream l = new FileStream(cur, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Hist.Focus(); Hist.Select(Hist.TextLength, 0); Keys_("edited while locked"); Keys_("{ESC}"); Do("Open"); Pump(200);
-            Is("locked file: edits survive hiding and reopening", Hist.Text.EndsWith("edited while locked"));
+            Is("locked file: edits survive hiding and reopening", Body.EndsWith("edited while locked"));
         }
         Pump(2500); Is("and are saved by themselves later", Now.EndsWith("edited while locked"));
         File.AppendAllText(cur, "\r\nfrom elsewhere\r\n"); Hist.Focus(); Hist.Select(Hist.TextLength, 0); Keys_("+{ENTER}mine"); Pump(1300);
         string[] kept = Directory.GetFiles(notes, "*other version*"); Is("changed by another program: both versions kept", kept.Length == 1 && File.ReadAllText(kept[0]).Contains("from elsewhere") && Now.EndsWith("mine"));
 
         // ---- long notes, off-screen, start menu, Alt+F4
-        Hist.Text = "# Long\r\n" + new string('x', 40000); Hist.Select(Hist.TextLength, 0); Hist.Focus(); Keys_("yz"); Is("can still type after 32,767 characters", Hist.Text.EndsWith("xyz"));
+        Hist.Text = "# Long\r\n" + new string('x', 40000); Hist.Select(Hist.TextLength, 0); Hist.Focus(); Keys_("yz"); Is("can still type after 32,767 characters", Body.EndsWith("xyz"));
         Input.Focus(); a.Location = new Point(-9000, -9000); Do("Close_"); Do("Open"); Pump(200); Is("an off-screen window comes back", Screen.PrimaryScreen.WorkingArea.Contains(a.Bounds));
         Keys_("%{F4}"); Is("Alt+F4 only hides", !a.Visible && !a.IsDisposed); Do("Open"); Pump(200);
         Do("StartMenu", root, Application.ExecutablePath); Do("StartMenu", root, @"C:\Windows\notepad.exe");
@@ -229,8 +257,12 @@ static class Tests
             Do("Step"); Pump(200); Is("shortcut returns to the text", a.ContainsFocus && a.Visible && Input.Text == "half a thought");
             Do("Step"); Pump(200); Is("shortcut again hides, keyboard goes to the other app", !a.Visible && GetForegroundWindow() == w);
             Do("Step"); Pump(200); other.Kill();
-        }
-        Pump(100); a.Check(); Pump(100);
+            Look.SetWindowDisplayAffinity(a.Handle, 0); Pump(300);
+        Is("and the check does notice a window that shows", (bool)Do("Seen"));
+        Look.SetWindowDisplayAffinity(a.Handle, 0x11); Pump(300); Is("hidden again", !(bool)Do("Seen"));
+    }
+        Pump(100); a.Check(true); Is("the check changes nothing on screen", Hist.Visible && Input.Visible && a.BackColor == Look.Ground); Pump(700);
+        using (Bitmap p = new Bitmap(a.Width, a.Height)) { a.DrawToBitmap(p, new Rectangle(Point.Empty, a.Size)); Rectangle f = (Rectangle)Get("field"); Is("the box shows a focus line", p.GetPixel(f.X + f.Width / 2, f.Bottom - 2) == Look.Safe); }
         Is("a real screenshot does not show the window", (int)Get("checkedState") == 1 && Hist.Visible && Input.Visible);
     }
 }

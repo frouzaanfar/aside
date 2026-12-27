@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
@@ -13,11 +14,12 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Aside")]
-[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
 
 // ---------- Notes: plain text rules, no windows involved ----------
 public static class Notes
@@ -42,6 +44,15 @@ public static class Notes
         }
     }
     public static bool Recent(string path, DateTime now) { return (now - File.GetLastWriteTime(path)).TotalMinutes <= GapMinutes; }
+
+    // "2026-12-25 11-18 Budget.md" is "Budget", from "25 Dec, 11:18".
+    public static string Label(string path) { return Path.GetFileNameWithoutExtension(path).Substring(17); }
+    public static string When(string path)
+    {
+        DateTime t; string s = Path.GetFileName(path).Substring(0, 16);
+        if (!DateTime.TryParseExact(s, "yyyy-MM-dd HH-mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out t)) return s;
+        return t.ToString(t.Year == DateTime.Now.Year ? "d MMM, HH:mm" : "d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+    }
 
     // Every meeting, newest first.
     public static string[] All(string dir)
@@ -207,11 +218,133 @@ public static class Settings
     }
 }
 
+// ---------- Look: colours, fonts, and the few controls Windows Forms has no modern version of ----------
+static class Look
+{
+    public static readonly Color Ground = Color.FromArgb(18, 21, 31), Field = Color.FromArgb(30, 35, 48), Press = Color.FromArgb(43, 49, 66),
+        Outline = Color.FromArgb(105, 115, 137), Ink = Color.FromArgb(236, 239, 245), Soft = Color.FromArgb(163, 171, 189),
+        Safe = Color.FromArgb(79, 193, 198), Warn = Color.FromArgb(242, 197, 92), Bad = Color.FromArgb(255, 122, 96);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
+    [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
+
+    public static bool Dwm(IntPtr h, int attr, int val)
+    {
+        try { return DwmSetWindowAttribute(h, attr, ref val, 4) == 0; }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+    }
+    // Windows 11 fonts, or their Windows 10 versions.
+    static Font First(float size, params string[] names)
+    {
+        foreach (string n in names) { Font f = new Font(n, size); if (f.Name == n) return f; f.Dispose(); }
+        return new Font(SystemFonts.MessageBoxFont.FontFamily, size);
+    }
+    public static Font Ui(float size) { return First(size, "Segoe UI Variable Text", "Segoe UI"); }
+    public static Font Strong(float size) { return First(size, "Segoe UI Variable Text Semibold", "Segoe UI Semibold"); }
+    public static Font Icons(float size) { return First(size, "Segoe Fluent Icons", "Segoe MDL2 Assets"); }
+
+    public static GraphicsPath Round(Rectangle r, int radius)
+    {
+        int d = radius * 2; GraphicsPath p = new GraphicsPath();
+        p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure(); return p;
+    }
+}
+
+// One line of text. A normal label shows cut-off text in a tooltip, a window of its own that viewers would see.
+class Line : Label
+{
+    public bool AtRight;
+    public Line() { BackColor = Look.Ground; AutoSize = false; UseMnemonic = false; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+            | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | (AtRight ? TextFormatFlags.Right : 0));
+    }
+}
+
+class IconButton : Button
+{
+    public string Tip; public bool Filled; bool over, down;
+    public IconButton() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); }
+    protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { over = down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics; g.Clear(Look.Ground); g.SmoothingMode = SmoothingMode.AntiAlias;
+        Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
+        using (GraphicsPath p = Look.Round(r, Height / 8))
+        {
+            if (down || over || Filled) using (Brush b = new SolidBrush(down || (over && Filled) ? Look.Press : Look.Field)) g.FillPath(b, p);
+            if (Focused) using (Pen n = new Pen(Look.Ink, Math.Max(1.5f, Height / 20f))) g.DrawPath(n, p);
+        }
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, over || Filled || Focused ? Look.Ink : Look.Soft,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+}
+
+// The box you type in, with a hint while it is empty.
+class InputBox : TextBox
+{
+    public string Hint = ""; bool empty = true;
+    protected override void OnTextChanged(EventArgs e) { if (empty != (TextLength == 0)) { empty = !empty; Invalidate(); } base.OnTextChanged(e); }
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg != 0xF || TextLength > 0) return;
+        using (Graphics g = Graphics.FromHwnd(Handle))
+            TextRenderer.DrawText(g, Hint, Font, new Rectangle(Font.Height / 6, 0, Width, Height), Look.Soft, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+    }
+}
+
+// The name of a button, shown beside it. Not the Windows tooltip: this one is kept out of captures, or not shown at all.
+class TipWindow : Form
+{
+    bool hidden;
+    public TipWindow()
+    {
+        FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.None; BackColor = Look.Press; ForeColor = Look.Ink; Font = Look.Ui(9f);
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000080; return p; } }    // never takes the keyboard
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); hidden = Look.SetWindowDisplayAffinity(Handle, 0x11); Look.Dwm(Handle, 33, 3); }
+    public void Near(Control c, string text)
+    {
+        IntPtr h = Handle; if (!hidden) return;
+        Text = text; Size t = TextRenderer.MeasureText(text, Font); Size = new Size(t.Width + t.Height / 2, t.Height * 8 / 5);
+        Rectangle b = c.RectangleToScreen(c.ClientRectangle), a = Screen.FromControl(c).WorkingArea;
+        int y = b.Bottom + 4; if (y + Height > a.Bottom) y = b.Top - Height - 4;
+        Location = new Point(Math.Max(a.Left, Math.Min(b.Left + (b.Width - Width) / 2, a.Right - Width)), y);
+        Show(); Invalidate();
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    { TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix); }
+}
+
+class MenuColors : ProfessionalColorTable
+{
+    public MenuColors() { UseSystemColors = false; }
+    public override Color ToolStripDropDownBackground { get { return Look.Field; } }
+    public override Color ImageMarginGradientBegin { get { return Look.Field; } }
+    public override Color ImageMarginGradientMiddle { get { return Look.Field; } }
+    public override Color ImageMarginGradientEnd { get { return Look.Field; } }
+    public override Color MenuBorder { get { return Look.Press; } }
+    public override Color MenuItemBorder { get { return Look.Press; } }
+    public override Color MenuItemSelected { get { return Look.Press; } }
+    public override Color MenuItemSelectedGradientBegin { get { return Look.Press; } }
+    public override Color MenuItemSelectedGradientEnd { get { return Look.Press; } }
+    public override Color SeparatorDark { get { return Look.Press; } }
+    public override Color SeparatorLight { get { return Look.Field; } }
+}
+
 public class Aside : Form
 {
     const uint EXCLUDE = 0x11;
     const int WM_HOTKEY = 0x312, HK = 1;
-    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
     [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
@@ -224,25 +357,29 @@ public class Aside : Form
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string s);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int max);
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string ids);
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
-
-    static readonly Color Ground = Color.FromArgb(16, 24, 56), Field = Color.FromArgb(27, 38, 82), Ink = Color.FromArgb(240, 243, 255),
-        Soft = Color.FromArgb(167, 178, 216), Safe = Color.FromArgb(79, 193, 198), Warn = Color.FromArgb(247, 228, 99), Bad = Color.FromArgb(255, 122, 96);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, out IntPtr l);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint ExtractIconEx(string file, int index, out IntPtr large, out IntPtr small, uint n);
 
     static uint wakeMsg;
     readonly float k;                       // display scale: 1 at 100 percent, 1.25 at 125 percent
     readonly string dir;
-    TextBox input, hist;
-    Label status, where, hint, toggle;
-    List<Label> links = new List<Label>();
+    readonly Font strong = Look.Strong(10.5f);
+    InputBox input;
+    RichTextBox hist;
+    Line eye, status, where, hint;
+    IconButton toggle;
+    List<IconButton> buttons = new List<IconButton>();
+    TipWindow tip = new TipWindow();
+    Control tipFor;
+    Rectangle field;                        // the box around the text you type
     NotifyIcon tray;
     ContextMenuStrip menu, past;
-    System.Windows.Forms.Timer autosave;
+    System.Windows.Forms.Timer autosave, tipSoon, checkSoon;
     IntPtr back;                            // the window to return to
-    string path, loaded = "", message = "", keyName = "";
+    string path, disk = "", loaded = "", message = "", keyName = "";
     string draft = "";                      // what draft.txt holds: the unsent text, kept in case of a crash
     int tall;                               // window height with the notes showing
-    bool open, wide, picking, flashing, filling, quitting, warned;
+    bool open, wide, picking, filling, quitting, warned, asked, border;
     bool pinned;                            // an earlier meeting was opened by hand: stay in it until the window is hidden
     int checkedState;                       // 0 not checked, 1 hidden, 2 visible
 
@@ -253,25 +390,37 @@ public class Aside : Form
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96f;
         dir = Settings.Get("folder", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Aside"));
         Text = "Aside"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
-        StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; BackColor = Ground; ForeColor = Ink; KeyPreview = true;
-        Font = new Font("Segoe UI", 9f);
+        StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; BackColor = Look.Ground; ForeColor = Look.Ink; KeyPreview = true;
+        Font = Look.Ui(9f);
         MaximizeBox = false; DoubleBuffered = true;
-        hist = Box(true); input = Box(false);
-        status = Text_(Safe); where = Text_(Soft); hint = Text_(Soft);
-        hint.TextAlign = ContentAlignment.MiddleRight;
-        Link("New meeting", delegate { NewMeeting(); });
-        Link("Previous meetings", delegate { Previous(); });
-        Link("Copy tidy notes", delegate { CopyTidy(); });
-        Link("Open folder", delegate { OpenFolder(); });
-        toggle = Text_(Safe); toggle.Cursor = Cursors.Hand; toggle.TextAlign = ContentAlignment.MiddleRight;
-        toggle.Click += delegate { Wide(!wide); };
-        foreach (Control c in new Control[] { this, status, where, hint }) c.MouseDown += Drag;
+        input = new InputBox(); input.Hint = "Type a note, then press Enter"; input.AcceptsReturn = true; input.BackColor = Look.Field;
+        hist = new RichTextBox(); hist.DetectUrls = false; hist.BackColor = Look.Ground; hist.ScrollBars = RichTextBoxScrollBars.Vertical;
+        hist.HandleCreated += delegate { SetWindowTheme(hist.Handle, "DarkMode_Explorer", null); };      // dark scroll bar
+        foreach (TextBoxBase t in new TextBoxBase[] { input, hist })
+        {
+            t.Multiline = true; t.BorderStyle = BorderStyle.None; t.ForeColor = Look.Ink; t.Font = Look.Ui(10.5f); t.WordWrap = true; t.MaxLength = 0;
+            t.ContextMenu = new ContextMenu();  // the standard right-click menu is a separate window that viewers would see
+            Controls.Add(t);
+        }
+        input.AccessibleName = "New note"; hist.AccessibleName = "Notes so far";
+        input.GotFocus += delegate { Invalidate(); }; input.LostFocus += delegate { Invalidate(); };
+        Icon_("\uE710", "New meeting (Ctrl+N)", delegate { NewMeeting(); }).Filled = true;
+        Icon_("\uE81C", "Previous meetings (Ctrl+O)", delegate { Previous(); });
+        Icon_("\uE8C8", "Copy tidy notes (Ctrl+Shift+C)", delegate { CopyTidy(); });
+        Icon_("\uE8B7", "Open folder", delegate { OpenFolder(); });
+        toggle = Icon_("", "", delegate { Wide(!wide); });
+        eye = Text_(); eye.Font = Look.Icons(11f); status = Text_(); where = Text_(); hint = Text_(); hint.AtRight = true;
+        foreach (Control c in new Control[] { this, eye, status, where, hint }) c.MouseDown += Drag;
+        tipSoon = new System.Windows.Forms.Timer(); tipSoon.Interval = 500;
+        tipSoon.Tick += delegate { tipSoon.Stop(); if (tipFor != null && open) tip.Near(tipFor, ((IconButton)tipFor).Tip); };
+        checkSoon = new System.Windows.Forms.Timer(); checkSoon.Interval = 400;
+        checkSoon.Tick += delegate { checkSoon.Stop(); if (open) Checked(); };
         wide = Settings.Get("notes", "shown") == "shown";
-        try { draft = Notes.Read(DraftFile); input.Text = draft; Direction(input); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        try { draft = Notes.Read(DraftFile); input.Text = draft; Direction(input); input.Select(input.TextLength, 0); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         autosave = new System.Windows.Forms.Timer(); autosave.Interval = 1000;
         autosave.Tick += delegate { SaveAll(); };
         input.TextChanged += delegate { Direction(input); if (message != "") { message = ""; Status(); } autosave.Start(); };
-        hist.TextChanged += delegate { if (!filling) autosave.Start(); };
+        hist.TextChanged += delegate { if (!filling) { autosave.Start(); Paint_(hist.SelectionStart, hist.SelectionStart); } };
         Activated += delegate { Status(); };
         Deactivate += delegate
         {
@@ -284,26 +433,20 @@ public class Aside : Form
     }
     static string DraftFile { get { return Path.Combine(Settings.Dir, "draft.txt"); } }
 
-    TextBox Box(bool history)
+    Line Text_()
     {
-        TextBox t = new TextBox();
-        t.Multiline = true; t.BorderStyle = BorderStyle.None; t.BackColor = history ? Ground : Field; t.ForeColor = Ink;
-        t.Font = new Font("Segoe UI", history ? 10.5f : 12.5f); t.WordWrap = true; t.AcceptsReturn = true; t.MaxLength = 0;
-        t.ScrollBars = history ? ScrollBars.Vertical : ScrollBars.None;
-        t.ContextMenu = new ContextMenu();  // the standard right-click menu is a separate window that viewers would see
-        t.AccessibleName = history ? "Notes so far" : "New note";
-        if (history) t.HandleCreated += delegate { SetWindowTheme(t.Handle, "DarkMode_Explorer", null); };      // dark scroll bar
-        Controls.Add(t); return t;
+        Line l = new Line(); l.ForeColor = Look.Soft; Controls.Add(l); return l;
     }
-    Label Text_(Color c)
+    IconButton Icon_(string glyph, string name, MethodInvoker go)
     {
-        Label l = new Label(); l.AutoSize = false; l.ForeColor = c; l.BackColor = Ground; l.TextAlign = ContentAlignment.MiddleLeft;
-        l.AutoEllipsis = true; l.UseMnemonic = false; Controls.Add(l); return l;
+        IconButton b = new IconButton(); b.Text = glyph; b.Font = Look.Icons(12f); Named(b, name);
+        b.Click += delegate { TipOff(); input.Focus(); go(); };
+        b.MouseEnter += delegate { tipFor = b; tipSoon.Start(); }; b.MouseLeave += delegate { TipOff(); };
+        b.GotFocus += delegate { if (MouseButtons == MouseButtons.None) { tipFor = b; tipSoon.Start(); } }; b.LostFocus += delegate { TipOff(); };
+        Controls.Add(b); buttons.Add(b); return b;
     }
-    void Link(string text, EventHandler go)
-    {
-        Label l = Text_(Safe); l.Text = text; l.Cursor = Cursors.Hand; l.Click += go; l.AutoSize = true; links.Add(l);
-    }
+    static void Named(IconButton b, string name) { b.Tip = name; int i = name.IndexOf(" ("); b.AccessibleName = i < 0 ? name : name.Substring(0, i); }
+    void TipOff() { tipSoon.Stop(); tipFor = null; tip.Hide(); }
 
     protected override CreateParams CreateParams
     { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80; return p; } }  // no Alt+Tab entry. No CS_DROPSHADOW: that shadow is a window of its own, which viewers would see
@@ -311,10 +454,8 @@ public class Aside : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        SetWindowDisplayAffinity(Handle, EXCLUDE);      // before the window is ever shown
-        try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); }
-        catch (DllNotFoundException) { }
-        catch (EntryPointNotFoundException) { }
+        Look.SetWindowDisplayAffinity(Handle, EXCLUDE);      // before the window is ever shown
+        Look.Dwm(Handle, 33, 2);        // round corners
         Hotkey();
     }
     bool Hidden_()
@@ -376,11 +517,17 @@ public class Aside : Form
     void Open()
     {
         Remember();
-        if (!Hidden_()) SetWindowDisplayAffinity(Handle, EXCLUDE);
+        if (!Hidden_()) Look.SetWindowDisplayAffinity(Handle, EXCLUDE);
         if (!open)
         {
             open = true; message = "";
-            Reload(); Fit(); Visible = true; ToEnd();
+            Look.Dwm(Handle, 13, 1);    // cloaked: nothing shows until everything is drawn
+            try
+            {
+                Reload(); Fit(); Visible = true; ToEnd(); Status();
+                Refresh(); foreach (Control c in Controls) c.Refresh();
+            }
+            finally { Look.Dwm(Handle, 13, 0); }
         }
         Activate(); SetForegroundWindow(Handle); input.Focus();
         Status();
@@ -388,13 +535,13 @@ public class Aside : Form
     void Close_()
     {
         bool front = ContainsFocus;
-        SaveAll(); picking = false; pinned = false; open = false; Visible = false;
+        TipOff(); SaveAll(); picking = false; pinned = false; open = false; Visible = false;
         if (front && back != IntPtr.Zero) SetForegroundWindow(back);     // typing goes back to what you were presenting
     }
 
     // ---------- layout: only you move or resize the window. Typing and saving never do. ----------
     int InputHeight { get { return input.Font.Height * 3 + S(2); } }
-    int Small { get { return S(10) + InputHeight + S(16) + S(24) + S(6); } }
+    int Small { get { return S(12) + InputHeight + S(16) + S(36); } }
     int SmallestTall { get { return Small + S(120); } }
 
     // "window" in the settings: left, bottom, width, height with notes showing.
@@ -407,7 +554,7 @@ public class Aside : Form
         if (!ok) n = new int[] { a.Left + (a.Width - S(640)) / 2, a.Top + (int)(a.Height * .94), S(640), Small + S(320) };
         tall = Math.Max(n[3], SmallestTall);
         int h = wide ? tall : Small;
-        MinimumSize = new Size(S(560), wide ? SmallestTall : Small);
+        MinimumSize = new Size(S(420), wide ? SmallestTall : Small);
         Bounds = new Rectangle(n[0], n[1] - h, n[2], h);
         Fit(); Arrange();
     }
@@ -420,7 +567,7 @@ public class Aside : Form
     void Wide(bool on)      // the notes open upwards, so the box you type in stays where it is
     {
         int bottom = Bottom; wide = on;
-        MinimumSize = new Size(S(560), on ? SmallestTall : Small);
+        MinimumSize = new Size(S(420), on ? SmallestTall : Small);
         int h = on ? tall : Small;
         Bounds = new Rectangle(Left, bottom - h, Width, h);
         Fit(); Arrange(); Remembered(); if (on) ToEnd();
@@ -437,37 +584,46 @@ public class Aside : Form
 
     void Arrange()
     {
-        if (toggle == null || flashing) return;
-        int pad = S(14), w = ClientSize.Width, row = S(24), ih = InputHeight;
-        int foot = ClientSize.Height - S(6) - row, top = foot - S(16) - ih, lx = pad;
+        if (hint == null) return;
+        int w = ClientSize.Width, foot = ClientSize.Height - S(36), b = S(32), x = w - S(12) - b;
         SuspendLayout();
-        foreach (Label l in links) { l.Visible = wide; l.Location = new Point(lx, S(10)); lx += l.PreferredWidth + S(18); }
+        field = new Rectangle(S(12), foot - InputHeight - S(16), w - S(24), InputHeight + S(16));
+        input.Bounds = new Rectangle(field.X + S(12), field.Y + S(8), field.Width - S(24), InputHeight);
+        for (int i = buttons.Count - 1; i >= 0; i--, x -= b + S(4)) { buttons[i].Visible = wide || buttons[i] == toggle; buttons[i].Bounds = new Rectangle(x, wide ? S(9) : foot + S(2), b, b); }
         hist.Visible = wide;
-        if (wide) hist.Bounds = new Rectangle(pad, S(16) + row, w - 2 * pad, Math.Max(0, top - S(18) - S(16) - row));
-        input.Bounds = new Rectangle(pad + S(10), top, w - 2 * pad - S(20), ih);
-        status.Bounds = new Rectangle(pad, foot, S(150), row);
-        where.Bounds = new Rectangle(pad + S(150), foot, S(130), row);
-        toggle.Bounds = new Rectangle(w - pad - S(80), foot, S(80), row);
-        hint.Bounds = new Rectangle(pad + S(284), foot, w - 2 * pad - S(284) - S(88), row);
+        if (wide) hist.Bounds = new Rectangle(S(16), S(50), w - S(22), Math.Max(0, field.Y - S(60)));
+        eye.Bounds = new Rectangle(S(16), foot, S(20), S(36)); status.Bounds = new Rectangle(S(40), foot, S(150), S(36));
+        int left = S(196), right = wide ? w - S(16) : w - S(52);
+        where.Font = wide ? strong : Font; where.ForeColor = wide ? Look.Ink : Look.Soft;
+        where.Bounds = wide ? new Rectangle(S(16), S(9), Math.Max(0, x + b - S(20)), b) : new Rectangle(left, foot, (right - left) / 2, S(36));
+        if (!wide) left = where.Right + S(8);
+        hint.Bounds = new Rectangle(left, foot, right - left, S(36));
         ResumeLayout();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
-        if (flashing) { e.Graphics.Clear(Color.Magenta); return; }
-        Rectangle r = input.Bounds; r.Inflate(S(10), S(6));
-        using (Brush b = new SolidBrush(Field)) e.Graphics.FillRectangle(b, r);
-        using (Pen p = new Pen(Hidden_() ? Color.FromArgb(52, 68, 130) : Bad, S(2))) e.Graphics.DrawRectangle(p, 1, 1, Width - 2, Height - 2);
+        base.OnPaint(e); Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+        Rectangle r = field; r.Width--; r.Height--;
+        using (GraphicsPath p = Look.Round(r, S(4)))
+        {
+            using (Brush b = new SolidBrush(Look.Field)) g.FillPath(b, p);
+            using (Pen n = new Pen(Look.Outline)) g.DrawPath(n, p);
+            g.SmoothingMode = SmoothingMode.None;       // or the line blends into the outline
+            if (input.Focused) using (Brush b = new SolidBrush(Look.Safe)) g.FillRectangle(b, field.X + S(2), field.Bottom - S(2), field.Width - S(4), S(2));
+        }
+        if (!border) using (Pen n = new Pen(Hidden_() ? Look.Press : Look.Bad)) g.DrawRectangle(n, 0, 0, Width - 1, Height - 1);     // Windows 10
     }
     void Status()
     {
-        bool safe = Hidden_(), here = ContainsFocus;
-        status.ForeColor = !safe ? Bad : here ? Safe : Warn;
-        status.Text = !safe ? "VIEWERS CAN SEE THIS" : here ? "Hidden from viewers" : "Click here to type";
-        where.Text = path == null ? "New meeting" : pinned ? Path.GetFileNameWithoutExtension(path) : Title(hist.Text);
-        toggle.Text = wide ? "Hide notes" : "Show notes";
-        hint.ForeColor = message == "" ? Soft : Warn;
-        hint.Text = picking ? "Press the new shortcut, or Esc" : message != "" ? message : "Enter saves, Esc hides";
+        bool safe = Hidden_();
+        border = Look.Dwm(Handle, 34, ColorTranslator.ToWin32(safe ? Look.Press : Look.Bad));
+        eye.Text = safe ? "\uED1A" : "\uE7BA"; eye.ForeColor = safe ? Look.Safe : Look.Bad;
+        status.Text = safe ? "Hidden from viewers" : "VIEWERS CAN SEE THIS"; status.ForeColor = safe ? Look.Soft : Look.Bad;
+        where.Text = path == null ? "New meeting" : pinned ? Notes.Label(path) + ", " + Notes.When(path) : Title(hist.Text);
+        toggle.Text = wide ? "\uE70D" : "\uE70E"; Named(toggle, wide ? "Hide notes (Ctrl+M)" : "Show notes (Ctrl+M)");
+        bool idle = message == "" && !picking;
+        hint.ForeColor = idle && ContainsFocus || message.StartsWith("Saved") ? Look.Soft : Look.Warn;
+        hint.Text = picking ? "Press the new shortcut, or Esc" : !idle ? message : ContainsFocus ? "Esc hides" : "Click here to type";
         Invalidate();
     }
     static string Title(string all)
@@ -482,7 +638,7 @@ public class Aside : Form
         int at = t.SelectionStart; bool f = t.Focused;
         t.RightToLeft = want; t.Select(at, 0); if (f) t.Focus();
     }
-    void ToEnd() { hist.Select(hist.TextLength, 0); hist.ScrollToCaret(); }
+    void ToEnd() { hist.Select(hist.TextLength, 0); SendMessage(hist.Handle, 0x115, (IntPtr)7, IntPtr.Zero); }
     void Drag(object s, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
@@ -504,11 +660,59 @@ public class Aside : Form
     }
     void Show_(string all)
     {
-        all = Lines(all); filling = true;
-        if (hist.TextLength > 0 && all.StartsWith(hist.Text, StringComparison.Ordinal)) hist.AppendText(all.Substring(hist.TextLength));   // no flicker
+        all = Lines(all); string was = Body; int at = 0; filling = true;
+        if (was != "" && all.StartsWith(was, StringComparison.Ordinal)) { at = hist.TextLength; if (all.Length > was.Length) hist.AppendText(all.Substring(was.Length)); }   // no flicker
         else hist.Text = all;
-        loaded = hist.Text; filling = false;
+        hist.ClearUndo(); filling = false;
+        disk = all; loaded = Body; Paint_(at, hist.TextLength);
     }
+    string Body { get { return Lines(hist.Text); } }      // the notes box ends its lines with \n, files with \r\n
+
+    // Colours only: dims the times, marks to-dos and questions, and lines up long notes. The text is never changed.
+    // It goes through the box's own object model, which moves neither the cursor nor the scroll position.
+    static readonly Regex Mark = new Regex(@"^- (?<m>\[[ x]\] |\(\?\) )?(?<t>\d\d:\d\d )?", RegexOptions.CultureInvariant);
+    void Paint_(int from, int to)
+    {
+        const BindingFlags Call = BindingFlags.InvokeMethod, Get = BindingFlags.GetProperty, Put = BindingFlags.SetProperty;
+        string s = hist.Text; object doc = null; filling = true;
+        try
+        {
+            IntPtr p; SendMessage(hist.Handle, 0x43C, IntPtr.Zero, out p);
+            if (p == IntPtr.Zero) return;
+            try { doc = Marshal.GetObjectForIUnknown(p); } finally { Marshal.Release(p); }
+            Com(doc, "Undo", Call, -9999995); Com(doc, "Freeze", Call);       // Ctrl+Z must undo typing, not colours
+            while (from > 0 && (s[from - 1] != '\n' || string.CompareOrdinal(s, from, "  ", 0, 2) == 0)) from--;     // back to where the note starts
+            float gap = Points("  "), usual = Points("- 00:00 "), hang = 0;
+            object all = Com(doc, "Range", Call, from, Math.Max(from, Math.Min(to, s.Length)));        // what most lines share, set once
+            Com(Com(all, "Font", Get), "ForeColor", Put, ColorTranslator.ToWin32(Look.Ink));
+            object paras = Com(all, "Para", Get); Com(paras, "SpaceAfter", Put, 3f); Com(paras, "SetIndents", Call, -usual, usual, 0f);
+            while (from <= to && from < s.Length)
+            {
+                int end = s.IndexOf('\n', from); if (end < 0) end = s.Length;
+                string l = s.Substring(from, end - from); Match m = Mark.Match(l); Group g = m.Groups["m"];
+                bool more = l.StartsWith("  "), plain = m.Success && !g.Success && m.Groups["t"].Success;
+                if (!more) hang = plain ? usual : m.Success ? Points(m.Value) : 0;
+                if (!plain) Com(Com(Com(doc, "Range", Call, from, end), "Para", Get), "SetIndents", Call, more ? -Math.Min(gap, hang) : -hang, hang, 0f);     // first line, relative to the rest
+                bool soft = l.StartsWith("#") || (!more && hang == 0 && from < 200);
+                Tint(doc, from, soft || to < end ? end : from + m.Length, soft || m.Success ? Look.Soft : Look.Ink);
+                if (!soft && to < end) Tint(doc, from + m.Length, end, Look.Ink);        // the line being typed in: "to" is the cursor
+                if (g.Success && g.Value != "[x] ") Tint(doc, from, from + 2 + g.Length, g.Value[0] == '[' ? Look.Safe : Look.Warn);
+                from = end + 1;
+            }
+        }
+        catch (Exception x) { paintError = x; }        // the notes are complete without colours
+        finally
+        {
+            if (doc != null) try { Com(doc, "Unfreeze", Call); Com(doc, "Undo", Call, -9999994); } catch (Exception x) { paintError = x; }
+            filling = false;
+        }
+    }
+    static void Tint(object doc, int from, int to, Color c)
+    { if (to > from) Com(Com(Com(doc, "Range", BindingFlags.InvokeMethod, from, to), "Font", BindingFlags.GetProperty), "ForeColor", BindingFlags.SetProperty, ColorTranslator.ToWin32(c)); }
+    Exception paintError;
+    float Points(string s) { return (Wide_(s + "|") - Wide_("|")) * 72f / (96f * k); }        // measuring adds a margin, which cancels out
+    int Wide_(string s) { return TextRenderer.MeasureText(s, hist.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width; }
+    static object Com(object o, string name, BindingFlags how, params object[] a) { return o.GetType().InvokeMember(name, how, null, o, a, CultureInfo.InvariantCulture); }
     static string Lines(string s) { return s.Replace("\r\n", "\n").Replace("\n", "\r\n"); }
 
     bool SaveAll()
@@ -526,13 +730,14 @@ public class Aside : Form
     }
     bool SaveHistory()
     {
-        if (path == null || hist.Text == loaded) return true;
+        string all = Body;
+        if (path == null || all == loaded) return true;
         try
         {
             // If another program changed the file meanwhile, keep both versions.
-            if (File.Exists(path) && Lines(Notes.Read(path)) != loaded)
+            if (File.Exists(path) && Lines(Notes.Read(path)) != disk)
                 File.Copy(path, Path.ChangeExtension(path, null) + " (other version " + DateTime.Now.ToString("HH-mm-ss") + ").txt", true);
-            Notes.Write(path, hist.Text); loaded = hist.Text; message = "";
+            Notes.Write(path, all); disk = loaded = all; message = "";
         }
         catch (Exception x) { Failed("Not saved", x); return false; }
         Status(); return true;
@@ -581,8 +786,9 @@ public class Aside : Form
         foreach (string f in Notes.All(dir))
         {
             string p = f;
-            ToolStripMenuItem i = new ToolStripMenuItem(Path.GetFileNameWithoutExtension(f).Replace("&", "&&"));
-            i.Checked = p == path;
+            ToolStripMenuItem i = new ToolStripMenuItem(Notes.Label(f).Replace("&", "&&"));
+            i.ShortcutKeyDisplayString = Notes.When(f); i.Tag = p; i.AutoToolTip = false; i.Padding = new Padding(0, S(3), 0, S(3));
+            if (p == path) { i.Font = Look.Strong(9f); i.AccessibleName = Notes.Label(f) + ", open now"; }
             i.Click += delegate
             {
                 if (!SaveHistory()) return;
@@ -595,7 +801,7 @@ public class Aside : Form
             if (past.Items.Count == 20) break;      // shortcut: older ones are in the folder, add search when 20 is not enough
         }
         if (past.Items.Count == 0) { message = "No meetings yet"; Status(); return; }
-        past.Show(this, wide ? new Point(links[1].Left, links[1].Bottom) : new Point(S(14), 0));
+        past.Show(this, wide ? new Point(buttons[1].Left, buttons[1].Bottom + S(4)) : new Point(S(12), 0));
     }
     string Picture(DateTime now)
     {
@@ -643,9 +849,8 @@ public class Aside : Form
             if (ok) { ok = RegisterHotKey(Handle, HK, md | 0x4000, vk); if (ok) Settings.Set("shortcut", s); }
             Hotkey(); message = ok ? "Shortcut is now " + keyName : s + " is taken, still " + keyName; Status(); return true;
         }
-        TextBox t = hist.Focused ? hist : input;
+        TextBoxBase t = hist.Focused ? (TextBoxBase)hist : input;
         if (key == Keys.Escape) { Close_(); return true; }
-        if (key == Keys.Tab && wide) { if (hist.Focused) input.Focus(); else hist.Focus(); return true; }
         if (key == (Keys.Control | Keys.A)) { t.SelectAll(); return true; }
         if (key == (Keys.Control | Keys.S)) { if (SaveAll()) { message = "Saved"; Status(); } return true; }
         if (key == (Keys.Control | Keys.N)) { NewMeeting(); return true; }
@@ -653,14 +858,34 @@ public class Aside : Form
         if (key == (Keys.Control | Keys.M)) { Wide(!wide); return true; }
         if (key == (Keys.Control | Keys.Shift | Keys.C)) { CopyTidy(); return true; }
         if (key == (Keys.Control | Keys.Back)) { WordBack(t); return true; }
-        if (t == input)
+        if (hist.Focused && NotesKey(key)) return true;
+        if (!hist.Focused && !(ActiveControl is IconButton))
         {
             if (key == Keys.Enter) { Save(false); return true; }
             if (key == (Keys.Control | Keys.Enter)) { Save(true); return true; }
         }
         return base.ProcessCmdKey(ref m, key);
     }
-    static void WordBack(TextBox t)
+    // The notes are plain text: no colours on the clipboard, no pasted pictures, no formatting shortcuts.
+    bool NotesKey(Keys key)
+    {
+        bool cut = key == (Keys.Control | Keys.X) || key == (Keys.Shift | Keys.Delete);
+        if (cut || key == (Keys.Control | Keys.C) || key == (Keys.Control | Keys.Insert))
+        {
+            if (hist.SelectionLength == 0) return true;
+            try { Clipboard.SetText(Lines(hist.SelectedText)); } catch (ExternalException x) { Failed("Not copied", x); return true; }
+            if (cut) hist.SelectedText = "";
+            return true;
+        }
+        if (key == (Keys.Control | Keys.V) || key == (Keys.Shift | Keys.Insert))
+        {
+            int at = hist.SelectionStart;
+            try { if (Clipboard.ContainsText()) hist.Paste(DataFormats.GetFormat(DataFormats.UnicodeText)); } catch (ExternalException x) { Failed("Not pasted", x); }
+            Paint_(at, hist.SelectionStart); return true;
+        }
+        return (key & Keys.Control) != 0 && Array.IndexOf(new Keys[] { Keys.E, Keys.L, Keys.R, Keys.J, Keys.I, Keys.D1, Keys.D2, Keys.D5 }, key & Keys.KeyCode) >= 0 && (key & Keys.Alt) == 0;
+    }
+    static void WordBack(TextBoxBase t)
     {
         if (t.SelectionLength == 0)
         {
@@ -673,59 +898,64 @@ public class Aside : Form
     }
 
     // ---------- does it really work on this PC? ----------
-    // Shows the window in solid magenta, takes a real screenshot, and looks for magenta in it.
-    public void Check()
+    // Takes a real screenshot and looks for the window's own two colours where it has no text. Nothing on screen changes.
+    public void Check(bool byHand)
     {
-        Open();
-        checkedState = 0; flashing = true;
-        foreach (Control c in Controls) c.Visible = false;
-        Refresh(); Application.DoEvents(); Thread.Sleep(350); Application.DoEvents();
-        int seen = 0, all = 0; bool ran = false;
+        asked = byHand; checkedState = 0; Open();
+        checkSoon.Stop(); checkSoon.Start();        // give Windows time to show the window first
+    }
+    void Checked()
+    {
         try
         {
-            using (Bitmap b = new Bitmap(Width, Height))
-            {
-                using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(Location, Point.Empty, Size);
-                for (int y = S(8); y < Height - S(8); y += 5)
-                    for (int x = S(8); x < Width - S(8); x += 5)
-                    { Color c = b.GetPixel(x, y); all++; if (c.R > 240 && c.G < 20 && c.B > 240) seen++; }
-            }
-            ran = true;
+            bool seen = Seen(); uint a; bool ok = !seen && GetWindowDisplayAffinity(Handle, out a) && a == EXCLUDE;
+            checkedState = seen ? 2 : 1;
+            Settings.Set("checked", ok ? "hidden" : "visible");
+            if (!ok) message = "Checked: it shows. Don't use it"; else if (asked) message = "Checked: not in a screenshot";
         }
         catch (Exception x) { message = "Check did not run: " + x.Message; }
-        flashing = false; input.Visible = status.Visible = where.Visible = hint.Visible = toggle.Visible = true;
-        Arrange();
-        if (ran)
-        {
-            checkedState = seen * 10 > all ? 2 : 1;
-            uint a; bool set = GetWindowDisplayAffinity(Handle, out a) && a == EXCLUDE;
-            message = checkedState == 1 && set ? "Checked: not in a screenshot" : "Checked: it shows. Don't use it";
-            Settings.Set("checked", checkedState == 1 && set ? "hidden" : "visible");
-        }
-        ToEnd(); input.Focus(); Status();
+        Status();
     }
+    bool Seen()
+    {
+        int hits = 0, all = 0;
+        using (Bitmap b = new Bitmap(Width, Height))
+        {
+            using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(Location, Point.Empty, Size);
+            for (int y = field.Y + S(8); y < field.Bottom - S(8); y += 2)
+            {
+                all += 2;
+                if (Near(b.GetPixel(S(6), y), Look.Ground)) hits++;
+                if (Near(b.GetPixel(field.X + S(6), y), Look.Field)) hits++;
+            }
+        }
+        return hits * 4 > all * 3;      // both colours, side by side: one alone could be the window behind
+    }
+    static bool Near(Color a, Color b) { return Math.Abs(a.R - b.R) < 6 && Math.Abs(a.G - b.G) < 6 && Math.Abs(a.B - b.B) < 6; }
 
     // ---------- icon near the clock ----------
     void Tray()
     {
-        menu = Menu_(); menu.ShowImageMargin = false;
+        menu = Menu_();
         Item("Open Aside", delegate { Open(); });
         Item("Open notes folder", delegate { OpenFolder(); });
         menu.Items.Add(new ToolStripSeparator());
-        Item("Check that it is hidden", delegate { Check(); });
+        Item("Check that it is hidden", delegate { Check(true); });
         Item("Change the shortcut", delegate { Open(); UnregisterHotKey(Handle, HK); picking = true; Status(); });
         ToolStripMenuItem auto = Item("Start with Windows", null);
         auto.Click += delegate { Autostart(!Autostart(null)); };
         menu.Opening += delegate { auto.Text = Autostart(null) ? "Stop starting with Windows" : "Start with Windows"; };
         menu.Items.Add(new ToolStripSeparator());
         Item("Quit", delegate { Quit(); });
-        tray = new NotifyIcon(); tray.Icon = MakeIcon(); tray.Text = "Aside"; tray.ContextMenuStrip = menu; tray.Visible = true;
+        tray = new NotifyIcon(); tray.Icon = OwnIcon(); tray.Text = "Aside"; tray.ContextMenuStrip = menu; tray.Visible = true;
         tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Open(); };
     }
     static ContextMenuStrip Menu_()     // kept out of screen captures, like the window
     {
-        ContextMenuStrip m = new ContextMenuStrip(); m.DropShadowEnabled = false;
-        m.HandleCreated += delegate { SetWindowDisplayAffinity(m.Handle, EXCLUDE); };
+        ContextMenuStrip m = new ContextMenuStrip(); m.DropShadowEnabled = false; m.ShowImageMargin = false; m.ShowItemToolTips = false;
+        ToolStripProfessionalRenderer look = new ToolStripProfessionalRenderer(new MenuColors()); look.RoundedEdges = false;
+        m.Renderer = look; m.BackColor = Look.Field; m.ForeColor = Look.Ink; m.Font = Look.Ui(9f);
+        m.HandleCreated += delegate { Look.SetWindowDisplayAffinity(m.Handle, EXCLUDE); Look.Dwm(m.Handle, 33, 3); };
         return m;
     }
     void Quit()
@@ -734,7 +964,7 @@ public class Aside : Form
         quitting = true; tray.Visible = false; Application.Exit();
     }
     ToolStripMenuItem Item(string t, EventHandler go)
-    { ToolStripMenuItem i = new ToolStripMenuItem(t); if (go != null) i.Click += go; menu.Items.Add(i); return i; }
+    { ToolStripMenuItem i = new ToolStripMenuItem(t); i.Padding = new Padding(0, S(3), 0, S(3)); if (go != null) i.Click += go; menu.Items.Add(i); return i; }
     static bool Autostart(bool? on)
     {
         using (Microsoft.Win32.RegistryKey r = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
@@ -744,19 +974,10 @@ public class Aside : Form
             return r.GetValue("Aside") != null;
         }
     }
-    static Icon MakeIcon()
+    static Icon OwnIcon()       // the one in Aside.exe, at the small size
     {
-        using (Bitmap b = new Bitmap(32, 32))
-        {
-            using (Graphics g = Graphics.FromImage(b))
-            {
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-                using (Brush n = new SolidBrush(Safe)) g.FillRectangle(n, 3, 4, 26, 24);
-                using (Pen p = new Pen(Ground, 3)) { g.DrawLine(p, 8, 11, 24, 11); g.DrawLine(p, 8, 17, 24, 17); g.DrawLine(p, 8, 23, 17, 23); }
-            }
-            return Icon.FromHandle(b.GetHicon());
-        }
+        IntPtr large, small; ExtractIconEx(Application.ExecutablePath, 0, out large, out small, 1);
+        return small == IntPtr.Zero ? SystemIcons.Application : Icon.FromHandle(small);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -806,8 +1027,8 @@ public class Aside : Form
             bool quiet = Array.IndexOf(args, "/quiet") >= 0;
             if (!quiet || Settings.Get("checked", "") != "hidden")
             {
-                System.Windows.Forms.Timer t = new System.Windows.Forms.Timer(); t.Interval = 400;
-                t.Tick += delegate { t.Stop(); a.Check(); }; t.Start();
+                System.Windows.Forms.Timer t = new System.Windows.Forms.Timer(); t.Interval = 1;
+                t.Tick += delegate { t.Stop(); a.Check(false); }; t.Start();
             }
             Application.Run(a);
         }
