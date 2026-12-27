@@ -88,3 +88,7 @@ Use "Copy tidy notes" and paste. Headings and bullets come across as formatting.
 `Tests.cs` drives the real window, key by key. Its command is at the top of the file.
 
 To release a version, change `AssemblyVersion` in `Aside.cs`, add it to `CHANGELOG.md`, and push a tag such as `v2.3`. GitHub builds it, tests it and publishes it.
+
+## License
+
+[MIT](LICENSE)
