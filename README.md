@@ -2,7 +2,7 @@
 
 You're sharing your screen, someone says a thing worth keeping, and your notes are the last window you want everyone to see. Aside is a small window for that moment. It stays on top for you, and Windows leaves it out of what the others get.
 
-![Aside in dark mode, with notes from a meeting](docs/dark.png)
+![Notes being typed in Aside over a slide, beside a screen capture that shows only the slide](docs/demo.gif)
 
 Type, press Enter, keep listening. Each note gets its time and goes into a Markdown, Word or text file in a folder you choose. Aside has no account and never goes online.
 
