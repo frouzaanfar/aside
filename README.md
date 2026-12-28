@@ -2,7 +2,7 @@
 
 You're sharing your screen, someone says a thing worth keeping, and your notes are the last window you want everyone to see. Aside is a small window for that moment. It stays on top for you, and Windows leaves it out of what the others get.
 
-![Notes being typed in Aside over a slide, beside a screen capture that shows only the slide](docs/demo.gif)
+![Notes being typed in Aside over a slide, beside what viewers see, which is only the slide](docs/demo.gif)
 
 Type, press Enter, keep listening. Each note gets its time and goes into a Markdown, Word or text file in a folder you choose. Aside has no account and never goes online.
 
@@ -16,7 +16,7 @@ To update, quit Aside from its icon near the clock and replace the file.
 
 ## Before you trust it in a call
 
-When you open `Aside.exe`, it takes a real screenshot and looks for itself in it. If you see a red frame and "VIEWERS CAN SEE THIS", don't use it while sharing. Try it once in your own meeting app too (I can't test them all).
+When you open `Aside.exe`, it takes a real screenshot and looks for itself in it. If you see a red frame and "VIEWERS CAN SEE THIS", don't use it while sharing. I've shared my screen in Google Meet, Zoom, Microsoft Teams and Jitsi Meet, and Aside stayed hidden in all four. If you use something else, try it there once first (I can't test them all).
 
 ## The keys worth knowing
 
