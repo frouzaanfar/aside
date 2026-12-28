@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3 (not released yet)
+
+- Aside is now called Minutemoth, because several other programs are called Aside.
+- Your notes, settings and unsent text stay where they are. If Aside started with Windows, Minutemoth does instead.
+- Coming from Aside: quit it, open `Minutemoth.exe`, then delete `Aside.exe` and its Start menu entry.
+
 ## 2.2 (2026-12-27)
 
 - A Settings window, from the gear button, Ctrl+, or the icon near the clock.

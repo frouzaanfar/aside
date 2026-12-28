@@ -1,6 +1,6 @@
-// Aside: private notes while you share your screen. Windows 10 (version 2004) and 11.
-// One file, no libraries, no network access. To rebuild Aside.exe, run this in this folder (PowerShell):
-//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /optimize /win32icon:Aside.ico /r:System.IO.Compression.dll /out:Aside.exe Aside.cs
+// Minutemoth: private notes while you share your screen. Windows 10 (version 2004) and 11.
+// One file, no libraries, no network access. To rebuild Minutemoth.exe, run this in this folder (PowerShell):
+//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /optimize /win32icon:Minutemoth.ico /r:System.IO.Compression.dll /out:Minutemoth.exe Minutemoth.cs
 // The key part is one Windows setting, SetWindowDisplayAffinity(window, 0x11): Windows keeps
 // drawing the window on your monitor but leaves it out of every screen capture.
 using System;
@@ -20,8 +20,8 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Xml;
 
-[assembly: AssemblyTitle("Aside")]
-[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyTitle("Minutemoth")]
+[assembly: AssemblyVersion("2.3.0.0")]
 
 // ---------- Notes: plain text rules, no windows involved ----------
 public static class Notes
@@ -232,7 +232,7 @@ public static class Docx
             else if (s.StartsWith("## ")) { style = "Heading2"; s = s.Substring(3); }
             else if (s.StartsWith("- "))
             {
-                s = s.Substring(2); Match m = Start.Match(s); string mark = m.Groups["mark"].Value; style = mark.StartsWith("[") ? "AsideTask" : "AsideNote";
+                s = s.Substring(2); Match m = Start.Match(s); string mark = m.Groups["mark"].Value; style = mark.StartsWith("[") ? "MinutemothTask" : "MinutemothNote";
                 if (mark == "(?) ") Run(runs, mark, "<w:b/><w:color w:val=\"8A5A00\"/>", rtl); else if (mark != "") Run(runs, mark == "[ ] " ? "\u2610 " : "\u2611 ", "<w:color w:val=\"00767C\"/>", rtl);
                 Run(runs, m.Groups["time"].Value, "<w:color w:val=\"6B7280\"/>", rtl); s = s.Substring(m.Length);
             }
@@ -253,13 +253,13 @@ public static class Docx
                     + "<Override PartName=\"/word/document.xml\" ContentType=\"" + Kind + "wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"" + Kind + "wordprocessingml.styles+xml\"/>"
                     + "<Override PartName=\"/word/numbering.xml\" ContentType=\"" + Kind + "wordprocessingml.numbering+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"" + Kind + "extended-properties+xml\"/></Types>");
                 Part(z, "_rels/.rels", "<Relationships xmlns=\"" + Pack + "relationships\"><Relationship Id=\"r1\" Type=\"" + Rel + "/officeDocument\" Target=\"word/document.xml\"/><Relationship Id=\"r2\" Type=\"" + Rel + "/extended-properties\" Target=\"docProps/app.xml\"/></Relationships>");
-                Part(z, "docProps/app.xml", "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>Aside</Application></Properties>");
+                Part(z, "docProps/app.xml", "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>Minutemoth</Application></Properties>");
                 Part(z, "word/_rels/document.xml.rels", "<Relationships xmlns=\"" + Pack + "relationships\"><Relationship Id=\"r1\" Type=\"" + Rel + "/styles\" Target=\"styles.xml\"/><Relationship Id=\"r2\" Type=\"" + Rel + "/numbering\" Target=\"numbering.xml\"/></Relationships>");
                 Part(z, "word/numbering.xml", "<w:numbering xmlns:w=\"" + W + "\"><w:abstractNum w:abstractNumId=\"0\"><w:multiLevelType w:val=\"hybridMultilevel\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"\u2022\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"360\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>");
                 Part(z, "word/styles.xml", "<w:styles xmlns:w=\"" + W + "\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr></w:rPrDefault></w:docDefaults>"
                     + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"
                     + Style("Heading1", "heading 1", "<w:keepNext/><w:outlineLvl w:val=\"0\"/>", "<w:b/><w:bCs/><w:sz w:val=\"36\"/><w:szCs w:val=\"36\"/>") + Style("Heading2", "heading 2", "<w:keepNext/><w:spacing w:before=\"240\" w:after=\"80\"/><w:outlineLvl w:val=\"1\"/>", "<w:b/><w:bCs/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/>")
-                    + Style("AsideNote", "Aside Note", "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:after=\"80\"/>", "") + Style("AsideTask", "Aside To-do", "<w:spacing w:after=\"80\"/><w:ind w:left=\"360\" w:hanging=\"360\"/>", "") + "</w:styles>");
+                    + Style("MinutemothNote", "Minutemoth Note", "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:after=\"80\"/>", "") + Style("MinutemothTask", "Minutemoth To-do", "<w:spacing w:after=\"80\"/><w:ind w:left=\"360\" w:hanging=\"360\"/>", "") + "</w:styles>");
                 Part(z, "word/document.xml", "<w:document xmlns:w=\"" + W + "\"><w:body>" + b + "<w:sectPr><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>");
             }
             return m.ToArray();
@@ -289,7 +289,7 @@ public static class Docx
     public static bool Ours(string path)       // Word signs a file with its own name when it saves it
     {
         using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        using (ZipArchive z = new ZipArchive(f)) { XmlDocument d = Load(z, "docProps/app.xml"); return d != null && d.InnerText == "Aside"; }
+        using (ZipArchive z = new ZipArchive(f)) { XmlDocument d = Load(z, "docProps/app.xml"); return d != null && (d.InnerText == "Minutemoth" || d.InnerText == "Aside"); }     // Aside: its name before 2.3
     }
     public static string Text(Stream f)
     {
@@ -308,7 +308,7 @@ public static class Docx
                 else if (style.StartsWith("Heading")) s = "## " + s;
                 else if (s.StartsWith("\u2610")) s = "- [ ] " + s.Substring(1).TrimStart();
                 else if (s.StartsWith("\u2611") || s.StartsWith("\u2612")) s = "- [x] " + s.Substring(1).TrimStart();
-                else if (s != "" && (style == "AsideNote" || style == "AsideTask" || style.StartsWith("ListBullet") || p.SelectSingleNode("w:pPr/w:numPr", n) != null)) s = "- " + s;
+                else if (s != "" && (style == "MinutemothNote" || style == "MinutemothTask" || style == "AsideNote" || style == "AsideTask" || style.StartsWith("ListBullet") || p.SelectSingleNode("w:pPr/w:numPr", n) != null)) s = "- " + s;
                 string[] l = s.Split('\n');
                 for (int i = 0; i < l.Length; i++)
                 {
@@ -321,11 +321,16 @@ public static class Docx
     }
 }
 
-// ---------- Settings: a small text file in AppData\Roaming\Aside ----------
+// ---------- Settings: a small text file in AppData\Roaming\Minutemoth ----------
 public static class Settings
 {
-    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Aside");
-    static string File_ { get { return Path.Combine(Dir, "aside.ini"); } }
+    // It was called Aside before 2.3. Whoever used it then keeps the same folders. Other programs are called Aside too, so look for our own file.
+    static readonly bool WasAside = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Aside\aside.ini"));
+    public static readonly string Dir = Home(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), WasAside);
+    static string File_ { get { return Path.Combine(Dir, WasAside ? "aside.ini" : "minutemoth.ini"); } }
+    public static string NotesDir { get { return Home(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), WasAside); } }
+    static string Home(string root, bool was)
+    { string old = Path.Combine(root, "Aside"); return was && Directory.Exists(old) ? old : Path.Combine(root, "Minutemoth"); }
     static Dictionary<string, string> v = new Dictionary<string, string>();
     public static void Load()
     {
@@ -638,22 +643,22 @@ class SettingsWindow : Form
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
 
-    readonly Aside app; readonly float k; readonly Line title = new Line(), note = new Line();
+    readonly Minutemoth app; readonly float k; readonly Line title = new Line(), note = new Line();
     readonly List<Panel> pages = new List<Panel>(); readonly List<Choice> tabs = new List<Choice>();
     readonly Dictionary<Command, TextButton> boxes = new Dictionary<Command, TextButton>(); readonly Dictionary<Command, IconButton> undo = new Dictionary<Command, IconButton>();
     Row checkRow, folderRow; Panel swatches; Command asking; int y;
     int S(int n) { return (int)Math.Round(n * k); }
 
-    public SettingsWindow(Aside a, int page, Rectangle screen)
+    public SettingsWindow(Minutemoth a, int page, Rectangle screen)
     {
         app = a; using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96f;
-        Text = "Aside settings"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; KeyPreview = true; DoubleBuffered = true; MaximizeBox = false;
+        Text = "Minutemoth settings"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; KeyPreview = true; DoubleBuffered = true; MaximizeBox = false;
         StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; BackColor = Look.Ground; ForeColor = Look.Ink; Font = Look.Ui(10f);
 
         Panel p = Page("\uE713", "General");
         Group(p, "Windows");
-        Toggle(p, "Start with Windows", "", Aside.Autostart(null), delegate(bool on) { Aside.Autostart(on); });
-        Toggle(p, "Keep on top of other windows", "When off, the shortcut brings Aside back", app.TopMost, delegate(bool on) { app.TopMost = on; Settings.Set("ontop", on ? "yes" : "no"); });
+        Toggle(p, "Start with Windows", "", Minutemoth.Autostart(null), delegate(bool on) { Minutemoth.Autostart(on); });
+        Toggle(p, "Keep on top of other windows", "When off, the shortcut brings Minutemoth back", app.TopMost, delegate(bool on) { app.TopMost = on; Settings.Set("ontop", on ? "yes" : "no"); });
         Group(p, "Meetings");
         Pick(p, "Start a new meeting after a pause of", "", new string[] { "30 min", "90 min", "3 hours", "Never" }, new string[] { "30", "90", "180", "0" }, Notes.GapMinutes.ToString(), delegate(string v) { Notes.GapMinutes = int.Parse(v); Settings.Set("gap", v); });
         Group(p, "Privacy");
@@ -675,7 +680,7 @@ class SettingsWindow : Form
         p = Page("\uE765", "Shortcuts");
         foreach (Command c in app.commands)
         {
-            if (c.Id == "shortcut") Group(p, "In every program"); else if (c.Id == "key-save") Group(p, "In Aside");
+            if (c.Id == "shortcut") Group(p, "In every program"); else if (c.Id == "key-save") Group(p, "In Minutemoth");
             Command m = c; TextButton b = Button("", 150, delegate { Ask(m); }); b.Leave += delegate { if (asking == m) Ask(null); };
             IconButton u = new IconButton(); u.Text = "\uE7A7"; u.Font = Look.Icons(10f); u.Size = new Size(S(28), S(28)); u.AccessibleName = "Undo the change to " + c.Name;
             u.Click += delegate { string no = app.Assign(m, m.Default); boxes[m].Focus(); Say(no ?? m.Name + " is " + Chord.Pretty(m.Key) + " again.", no != null); Keys_(); };
@@ -688,7 +693,7 @@ class SettingsWindow : Form
         Size = new Size(S(752), Math.Min(S(56) + tallest + S(48), screen.Height));
         Location = new Point(screen.X + (screen.Width - Width) / 2, screen.Y + (screen.Height - Height) / 2);
         Line name = new Line(); name.Text = "Settings"; name.Font = Look.Strong(12f); name.Bounds = new Rectangle(S(20), S(12), S(140), S(36)); Controls.Add(name);
-        Line version = new Line(); version.Text = "Aside " + Assembly.GetExecutingAssembly().GetName().Version.ToString(2); version.Font = Look.Small; version.Tag = "soft"; version.Bounds = new Rectangle(S(20), Height - S(40), S(140), S(28)); Controls.Add(version);
+        Line version = new Line(); version.Text = "Minutemoth " + Assembly.GetExecutingAssembly().GetName().Version.ToString(2); version.Font = Look.Small; version.Tag = "soft"; version.Bounds = new Rectangle(S(20), Height - S(40), S(140), S(28)); Controls.Add(version);
         title.Font = Look.Strong(12f); title.Bounds = new Rectangle(S(200), S(12), S(300), S(36)); Controls.Add(title);
         note.Font = Look.Small; note.Bounds = new Rectangle(S(200), Height - S(40), Width - S(220), S(28)); Controls.Add(note);
         IconButton close = new IconButton(); close.Text = "\uE711"; close.Font = Look.Icons(10f); close.AccessibleName = "Close"; close.Bounds = new Rectangle(Width - S(44), S(12), S(32), S(32)); close.Click += delegate { Close(); }; Controls.Add(close);
@@ -816,7 +821,7 @@ class SettingsWindow : Form
     void Say(string s, bool bad) { note.Text = s; note.Tag = bad ? "bad" : "soft"; note.ForeColor = bad ? Look.Warn : Look.Soft; note.AccessibleName = s; }
     public void ShowCheck()
     {
-        checkRow.About = Settings.Get("checked", "") == "hidden" ? "The last check found it hidden" : "Not confirmed. Don't use Aside while sharing"; checkRow.Invalidate();
+        checkRow.About = Settings.Get("checked", "") == "hidden" ? "The last check found it hidden" : "Not confirmed. Don't use Minutemoth while sharing"; checkRow.Invalidate();
     }
     public void Restyle() { BackColor = Look.Ground; ForeColor = Look.Ink; Restyle(this); Look.Dwm(Handle, 34, ColorTranslator.ToWin32(Look.Press)); Invalidate(true); }
     static void Restyle(Control c)
@@ -842,7 +847,7 @@ class SettingsWindow : Form
     }
 }
 
-public class Aside : Form
+public class Minutemoth : Form
 {
     const uint EXCLUDE = 0x11;
     const int WM_HOTKEY = 0x312, HK = 1;
@@ -897,13 +902,13 @@ public class Aside : Form
         commands.Add(c); return c;
     }
 
-    public Aside()
+    public Minutemoth()
     {
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96f;
-        dir = Settings.Get("folder", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Aside"));
+        dir = Settings.Get("folder", Settings.NotesDir);
         int gap; if (int.TryParse(Settings.Get("gap", "90"), out gap) && gap >= 0) Notes.GapMinutes = gap;
         Look.Set(Settings.Get("theme", "system"), Settings.Get("color", Look.Teal));
-        global = Add("shortcut", "Show or hide Aside", "Ctrl+Alt+N", null);
+        global = Add("shortcut", "Show or hide Minutemoth", "Ctrl+Alt+N", null);
         save = Add("key-save", "Save the note", "Enter", delegate { Save(false); });
         Add("key-picture", "Save it with a screenshot", "Ctrl+Enter", delegate { Save(true); });
         Command fresh = Add("key-new", "New meeting", "Ctrl+N", delegate { NewMeeting(); }), older = Add("key-previous", "Previous meetings", "Ctrl+O", delegate { Previous(); }),
@@ -912,7 +917,7 @@ public class Aside : Form
         Add("key-write", "Save everything now", "Ctrl+S", delegate { if (SaveAll()) { message = "Saved"; Status(); } });
         Command gear = Add("key-settings", "Settings", "Ctrl+Oemcomma", delegate { ShowSettings(0); });
         hide = Add("key-hide", "Hide the window", "Escape", delegate { Close_(); });
-        Text = "Aside"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = Settings.Get("ontop", "yes") == "yes";
+        Text = "Minutemoth"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = Settings.Get("ontop", "yes") == "yes";
         StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; BackColor = Look.Ground; ForeColor = Look.Ink; KeyPreview = true;
         Font = Look.Ui(9f);
         MaximizeBox = false; DoubleBuffered = true;
@@ -1001,7 +1006,7 @@ public class Aside : Form
         UnregisterHotKey(Handle, HK); keyName = "";
         foreach (Keys k in new Keys[] { global.Key, global.Default, Keys.Control | Keys.Shift | Keys.F9, Keys.Control | Keys.Alt | Keys.F9 })
             if (Register(k)) { keyName = Chord.Pretty(k); break; }
-        if (tray != null) tray.Text = keyName == "" ? "Aside: no shortcut is free, pick one" : "Aside: press " + keyName;
+        if (tray != null) tray.Text = keyName == "" ? "Minutemoth: no shortcut is free, pick one" : "Minutemoth: press " + keyName;
     }
     bool Register(Keys k)
     {
@@ -1054,8 +1059,8 @@ public class Aside : Form
     internal string Folder(string to)
     {
         if (!SaveAll()) return "The current notes could not be saved, so nothing was changed.";
-        try { Directory.CreateDirectory(to); string t = Path.Combine(to, "aside-test.tmp"); File.WriteAllText(t, ""); File.Delete(t); }
-        catch (Exception x) { return "Aside cannot write there: " + x.Message; }
+        try { Directory.CreateDirectory(to); string t = Path.Combine(to, "minutemoth-test.tmp"); File.WriteAllText(t, ""); File.Delete(t); }
+        catch (Exception x) { return "Minutemoth cannot write there: " + x.Message; }
         dir = to; Settings.Set("folder", to); path = null; pinned = false; Reload(); ToEnd(); Status(); return null;
     }
 
@@ -1496,7 +1501,7 @@ public class Aside : Form
     void Tray()
     {
         menu = Menu_();
-        Item("Open Aside", delegate { Open(); });
+        Item("Open Minutemoth", delegate { Open(); });
         Item("Open notes folder", delegate { OpenFolder(); });
         menu.Items.Add(new ToolStripSeparator());
         Item("Check that it is hidden", delegate { Check(true); });
@@ -1506,7 +1511,7 @@ public class Aside : Form
         menu.Opening += delegate { auto.Text = Autostart(null) ? "Stop starting with Windows" : "Start with Windows"; };
         menu.Items.Add(new ToolStripSeparator());
         Item("Quit", delegate { Quit(); });
-        tray = new NotifyIcon(); tray.Icon = OwnIcon(); tray.Text = "Aside"; tray.ContextMenuStrip = menu; tray.Visible = true;
+        tray = new NotifyIcon(); tray.Icon = OwnIcon(); tray.Text = "Minutemoth"; tray.ContextMenuStrip = menu; tray.Visible = true;
         tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Open(); };
     }
     static ContextMenuStrip Menu_()     // kept out of screen captures, like the window
@@ -1528,12 +1533,21 @@ public class Aside : Form
     {
         using (Microsoft.Win32.RegistryKey r = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
         {
-            if (on == true) r.SetValue("Aside", "\"" + Application.ExecutablePath + "\" /quiet");
-            if (on == false) r.DeleteValue("Aside", false);
-            return r.GetValue("Aside") != null;
+            if (on == true) r.SetValue("Minutemoth", "\"" + Application.ExecutablePath + "\" /quiet");
+            if (on == false) r.DeleteValue("Minutemoth", false);
+            return r.GetValue("Minutemoth") != null;
         }
     }
-    static Icon OwnIcon()       // the one in Aside.exe, at the small size
+    static bool AsideStarted()      // takes over the entry from before 2.3, if it is ours
+    {
+        using (Microsoft.Win32.RegistryKey r = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+        {
+            string old = r.GetValue("Aside") as string;
+            if (old == null || !old.EndsWith("\\Aside.exe\" /quiet", StringComparison.OrdinalIgnoreCase)) return false;
+            r.DeleteValue("Aside", false); return true;
+        }
+    }
+    static Icon OwnIcon()       // the one in Minutemoth.exe, at the small size
     {
         IntPtr large, small; ExtractIconEx(Application.ExecutablePath, 0, out large, out small, 1);
         return small == IntPtr.Zero ? SystemIcons.Application : Icon.FromHandle(small);
@@ -1558,7 +1572,7 @@ public class Aside : Form
         try
         {
             object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            object link = shell.GetType().InvokeMember("CreateShortcut", Call, null, shell, new object[] { Path.Combine(folder, "Aside.lnk") });
+            object link = shell.GetType().InvokeMember("CreateShortcut", Call, null, shell, new object[] { Path.Combine(folder, "Minutemoth.lnk") });
             Type t = link.GetType();
             if (string.Equals((string)t.InvokeMember("TargetPath", Get, null, link, null), exe, StringComparison.OrdinalIgnoreCase)) return;
             t.InvokeMember("TargetPath", Put, null, link, new object[] { exe });
@@ -1571,6 +1585,7 @@ public class Aside : Form
     static void Main(string[] args)
     {
         bool first;
+        // Still the old name, so that Aside 2.2 and this never run at once on the same notes.
         wakeMsg = RegisterWindowMessage("Aside.Wake");
         using (Mutex one = new Mutex(true, "Aside.OneCopy", out first))
         {
@@ -1578,9 +1593,9 @@ public class Aside : Form
             SetProcessDPIAware();
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             Settings.Load();
-            if (Autostart(null)) Autostart(true);       // Aside.exe may have been moved
+            if (AsideStarted() || Autostart(null)) Autostart(true);       // Minutemoth.exe may have been moved
             StartMenu(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Application.ExecutablePath);
-            Aside a = new Aside();
+            Minutemoth a = new Minutemoth();
             // An error window would be visible to viewers, and would block typing.
             Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { a.Failed("Something went wrong", e.Exception); };
             bool quiet = Array.IndexOf(args, "/quiet") >= 0;

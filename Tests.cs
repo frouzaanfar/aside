@@ -1,11 +1,12 @@
 // Drives the real window key by key, in temporary folders. Your notes and settings are not touched.
 // The parts run side by side on invisible desktops, except for two seconds at the start. In this folder (PowerShell):
-//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /main:Tests /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:"$env:TEMP\AsideTests.exe" Aside.cs Tests.cs; & "$env:TEMP\AsideTests.exe"
+//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /main:Tests /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:"$env:TEMP\MinutemothTests.exe" Minutemoth.cs Tests.cs; & "$env:TEMP\MinutemothTests.exe"
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -33,14 +34,14 @@ static class Tests
     { public int cb; public string r, desktop, title; public int x, y, w, h, cw, ch, fill, flags; public short show, r2; public IntPtr r3, i, o, e; }
     [StructLayout(LayoutKind.Sequential)] struct Info { public IntPtr process, thread; public int pid, tid; }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool CreateProcess(string app, StringBuilder cmd, IntPtr a, IntPtr b, bool inherit, int flags, IntPtr env, string dir, ref Startup s, out Info i);
-    static Aside a; static int failed, count; static string notes;
+    static Minutemoth a; static int failed, count; static string notes;
 
-    static object Get(string n) { return typeof(Aside).GetField(n, F).GetValue(a); }
-    static void Set(string n, object v) { typeof(Aside).GetField(n, F).SetValue(a, v); }
-    static object Do(string n, params object[] p) { return typeof(Aside).GetMethod(n, F).Invoke(a, p); }
+    static object Get(string n) { return typeof(Minutemoth).GetField(n, F).GetValue(a); }
+    static void Set(string n, object v) { typeof(Minutemoth).GetField(n, F).SetValue(a, v); }
+    static object Do(string n, params object[] p) { return typeof(Minutemoth).GetMethod(n, F).Invoke(a, p); }
     static TextBox Input { get { return (TextBox)Get("input"); } }
     static RichTextBox Hist { get { return (RichTextBox)Get("hist"); } }
-    static string Body { get { return (string)typeof(Aside).GetProperty("Body", F).GetValue(a, null); } }
+    static string Body { get { return (string)typeof(Minutemoth).GetProperty("Body", F).GetValue(a, null); } }
     static Color At(int i) { Hist.Select(i, 1); return Hist.SelectionColor; }
     static string Now { get { return File.ReadAllText((string)Get("path")); } }
     static int Files { get { return Directory.Exists(notes) ? Directory.GetFiles(notes, "*.md").Length : 0; } }
@@ -71,7 +72,7 @@ static class Tests
         if (!ok && a != null) Console.WriteLine("      visible=" + a.Visible + " focused=" + a.ContainsFocus + " bounds=" + a.Bounds + " files=" + Files + " box='" + Input.Text + "' message='" + Get("message") + "' notes='" + (Body.Length > 300 ? Body.Substring(Hist.TextLength - 300) : Body) + "'");
     }
     static void Quit(int code) { if (a != null) ((NotifyIcon)Get("tray")).Visible = false; Environment.Exit(code); }
-    static void New() { a = new Aside(); IntPtr h = a.Handle; Do("Open"); Pump(200); }
+    static void New() { a = new Minutemoth(); IntPtr h = a.Handle; Do("Open"); Pump(200); }
     static void End() { ((NotifyIcon)Get("tray")).Visible = false; ((System.Windows.Forms.Timer)Get("autosave")).Stop(); Do("UnregisterHotKey", a.Handle, 1); a.Dispose(); }
 
     // Starts every part at once, each on a desktop of its own. "screen" needs the real one for about
@@ -79,11 +80,11 @@ static class Tests
     static int All()
     {
         string[] parts = { "notes", "look", "windows", "meetings", "disk", "settings", "screen" }; List<Process> run = new List<Process>(); int bad = 0;
-        string logs = Path.Combine(Path.GetTempPath(), "aside-log-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(logs);
+        string logs = Path.Combine(Path.GetTempPath(), "minutemoth-log-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(logs);
         foreach (string p in parts)
         {
             Startup s = new Startup(); s.cb = Marshal.SizeOf(typeof(Startup)); Info i;
-            if (p != "screen") { s.desktop = "AsideTest-" + p; CreateDesktop(s.desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero); }
+            if (p != "screen") { s.desktop = "MinutemothTest-" + p; CreateDesktop(s.desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero); }
             if (!CreateProcess(null, new StringBuilder("\"" + Application.ExecutablePath + "\" " + p + " \"" + Path.Combine(logs, p) + "\""), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref s, out i)) { Console.WriteLine("could not start " + p); return 1; }
             run.Add(Process.GetProcessById(i.pid)); IntPtr keep = run[run.Count - 1].Handle;
         }
@@ -103,10 +104,10 @@ static class Tests
         if (args.Length == 0) { Environment.Exit(All()); }
         if (args[0] == "other") { Application.Run(new Form { Text = "Other app", Width = 300, Height = 200 }); return; }
         StreamWriter log = new StreamWriter(args[1]); log.AutoFlush = true; Console.SetOut(log);
-        string root = Path.Combine(Path.GetTempPath(), "aside-test-" + Guid.NewGuid().ToString("N"));
+        string root = Path.Combine(Path.GetTempPath(), "minutemoth-test-" + Guid.NewGuid().ToString("N"));
         notes = Path.Combine(root, "notes");
         typeof(Settings).GetField("Dir", F).SetValue(null, Path.Combine(root, "settings"));
-        if (!((string)typeof(Aside).GetProperty("DraftFile", F).GetValue(null, null)).StartsWith(root)) { Console.WriteLine("not isolated"); Environment.Exit(3); }
+        if (!((string)typeof(Minutemoth).GetProperty("DraftFile", F).GetValue(null, null)).StartsWith(root)) { Console.WriteLine("not isolated"); Environment.Exit(3); }
         Settings.Set("folder", notes);
         try { typeof(Tests).GetMethod("Part_" + args[0], F).Invoke(null, new object[] { root }); }
         catch (TargetInvocationException x) { Console.WriteLine("FAIL  " + x.InnerException); failed++; if (a != null) Console.WriteLine("      path=" + Get("path") + " message=" + Get("message") + " body=" + Body.Length + " files: " + string.Join(" | ", Array.ConvertAll(Directory.GetFiles(notes), delegate(string f) { return Path.GetFileName(f) + " " + new FileInfo(f).Length + " " + File.GetLastWriteTime(f).ToString("HH:mm:ss.fff"); }))); }
@@ -186,11 +187,22 @@ static class Tests
         string text = "# R&D <plan>\r\n2026-01-02, 09:00\r\n\r\n- 09:05 plain  two spaces\ttab\r\n  second\r\n\u0020\u0020\r\n  ![](a%20b.png)\r\n- [ ] 09:06 call\r\n- [x] 09:07 done\r\n- (?) 09:08 why \ud83d\ude00\r\n- 09:09 \u0633\u0644\u0627\u0645 \u062f\u0646\u06cc\u0627\r\n\r\nfree text\r\n## Part\r\n- no time\r\n";
         string back = Docx.Text(new MemoryStream(Docx.Make(text))); Is("a Word file gives back exactly the same notes", back == text); if (back != text) Console.WriteLine(back);
         Settings.Set("format", "docx"); New(); Keys_("first{ENTER}! task{ENTER}"); string word = (string)Get("path");
+        string before = Path.Combine(root, "before.docx"), docs = Path.Combine(root, "docs"); File.WriteAllBytes(before, Docx.Make(text));
+        using (ZipArchive z = ZipFile.Open(before, ZipArchiveMode.Update))
+            foreach (string part in new string[] { "docProps/app.xml", "word/document.xml" })
+            {
+                string xml; using (StreamReader r = new StreamReader(z.GetEntry(part).Open())) xml = r.ReadToEnd();
+                z.GetEntry(part).Delete(); using (StreamWriter w = new StreamWriter(z.CreateEntry(part).Open())) w.Write(xml.Replace("Minutemoth", "Aside"));
+            }
+        Is("a Word file from Aside is still ours, with the same notes", Docx.Ours(before) && Notes.Read(before) == text);
+        MethodInfo home = typeof(Settings).GetMethod("Home", F); Directory.CreateDirectory(Path.Combine(docs, "Aside"));
+        Is("only people who used Aside keep its folder", ((string)home.Invoke(null, new object[] { docs, true })).EndsWith("Aside") && ((string)home.Invoke(null, new object[] { docs, false })).EndsWith("Minutemoth")
+            && ((string)home.Invoke(null, new object[] { root, true })).EndsWith("Minutemoth"));
         Is("new meetings can be Word files", word.EndsWith(".docx") && Notes.Read(word) == Body && Body.Contains("- [ ] ") && Docx.Ours(word));
         Hist.Focus(); Hist.Select(Hist.TextLength, 0); Keys_("- typed{ENTER}- more"); Pump(1300);
         Is("editing the notes saves the Word file, with no false conflict", Notes.Read(word) == Body + "\r\n" && Directory.GetFiles(notes, "*other version*").Length == 0);
         Input.Focus(); using (System.IO.Compression.ZipArchive z = System.IO.Compression.ZipFile.Open(word, System.IO.Compression.ZipArchiveMode.Update)) { z.GetEntry("docProps/app.xml").Delete(); using (StreamWriter w = new StreamWriter(z.CreateEntry("docProps/app.xml").Open())) w.Write("<P><Application>Microsoft Office Word</Application></P>"); }
-        Keys_("after Word{ENTER}"); Is("a file edited in Word is copied before Aside changes it", Directory.GetFiles(notes, "*other version*.docx").Length == 1 && Notes.Read(word).Contains("after Word") && Docx.Ours(word));
+        Keys_("after Word{ENTER}"); Is("a file edited in Word is copied before Minutemoth changes it", Directory.GetFiles(notes, "*other version*.docx").Length == 1 && Notes.Read(word).Contains("after Word") && Docx.Ours(word));
         Settings.Set("format", "txt"); Keys_("# Plain{ENTER}x{ENTER}"); string txt = (string)Get("path");
         Is("and plain text", txt.EndsWith("Plain.txt") && File.ReadAllText(txt).StartsWith("Plain\r\n")); Settings.Set("format", "md"); Keys_("# Mark{ENTER}");
         Is("the list shows every kind, without the copies", Notes.All(notes).Length == 3 && ((string)Get("path")).EndsWith("Mark.md"));
@@ -304,7 +316,7 @@ static class Tests
         Input.Focus(); a.Location = new Point(-9000, -9000); Do("Close_"); Do("Open"); Pump(200); Is("an off-screen window comes back", Screen.PrimaryScreen.WorkingArea.Contains(a.Bounds));
         Keys_("%{F4}"); Is("Alt+F4 only hides", !a.Visible && !a.IsDisposed); Do("Open"); Pump(200);
         Do("StartMenu", root, Application.ExecutablePath); Do("StartMenu", root, @"C:\Windows\notepad.exe");
-        object sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")), lnk = sh.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { Path.Combine(root, "Aside.lnk") });
+        object sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")), lnk = sh.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { Path.Combine(root, "Minutemoth.lnk") });
         Is("start menu entry follows the program", ((string)lnk.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, lnk, null)).EndsWith("notepad.exe", StringComparison.OrdinalIgnoreCase));
 
     }
@@ -319,7 +331,7 @@ static class Tests
             while (other.MainWindowHandle == IntPtr.Zero) { Pump(50); other.Refresh(); }
             IntPtr w = other.MainWindowHandle; SetForegroundWindow(w); Pump(300);
             bool away = GetForegroundWindow() == w;
-            Is("switched to another app, Aside stays visible in place", away && a.Visible && a.Bounds == home);
+            Is("switched to another app, Minutemoth stays visible in place", away && a.Visible && a.Bounds == home);
             SendKeys.SendWait("^%+{F11}"); Pump(250); Is("shortcut returns to the text", a.ContainsFocus && a.Visible && Input.Text == "half a thought");
             SendKeys.SendWait("^%+{F11}"); Pump(250); Is("shortcut again hides, keyboard goes to the other app", !a.Visible && GetForegroundWindow() == w);
             SendKeys.SendWait("^%+{F11}"); Pump(250); other.Kill();

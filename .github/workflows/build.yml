@@ -16,17 +16,17 @@ jobs:
       contents: write     # to publish a release
     steps:
       - uses: actions/checkout@v7
-      - name: Build Aside.exe
+      - name: Build Minutemoth.exe
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /target:winexe /optimize /win32icon:Aside.ico /r:System.IO.Compression.dll /out:Aside.exe Aside.cs
+          & $csc /target:winexe /optimize /win32icon:Minutemoth.ico /r:System.IO.Compression.dll /out:Minutemoth.exe Minutemoth.cs
           if ($LASTEXITCODE) { exit 1 }
-          & $csc /main:Tests /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:"$env:RUNNER_TEMP\AsideTests.exe" Aside.cs Tests.cs
+          & $csc /main:Tests /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:"$env:RUNNER_TEMP\MinutemothTests.exe" Minutemoth.cs Tests.cs
           exit $LASTEXITCODE
       - name: Test
         timeout-minutes: 5
         run: |
-          & "$env:RUNNER_TEMP\AsideTests.exe"
+          & "$env:RUNNER_TEMP\MinutemothTests.exe"
           exit $LASTEXITCODE
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -34,8 +34,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = "$env:GITHUB_REF_NAME".TrimStart('v')
-          if (-not (Get-Item Aside.exe).VersionInfo.FileVersion.StartsWith("$version.")) { Write-Error "The tag and the version in Aside.cs differ"; exit 1 }
+          if (-not (Get-Item Minutemoth.exe).VersionInfo.FileVersion.StartsWith("$version.")) { Write-Error "The tag and the version in Minutemoth.cs differ"; exit 1 }
           $part = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
-          "$part`n`nDownload ``Aside.exe`` below and open it. SHA-256: ``$((Get-FileHash Aside.exe).Hash)``" | Out-File notes.md -Encoding utf8
-          gh release create $env:GITHUB_REF_NAME Aside.exe --title "Aside $version" --notes-file notes.md
+          "$part`n`nDownload ``Minutemoth.exe`` below and open it. SHA-256: ``$((Get-FileHash Minutemoth.exe).Hash)``" | Out-File notes.md -Encoding utf8
+          gh release create $env:GITHUB_REF_NAME Minutemoth.exe --title "Minutemoth $version" --notes-file notes.md
           exit $LASTEXITCODE
