@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3 (not released yet)
+## 2.3 (2026-12-28)
 
 - Aside is now called Minutemoth, because several other programs are called Aside.
 - Your notes, settings and unsent text stay where they are. If Aside started with Windows, Minutemoth does instead.
